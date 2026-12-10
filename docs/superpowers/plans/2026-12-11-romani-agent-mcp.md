@@ -17,13 +17,15 @@ Files: `server/app.ts`, `server/config.ts`, new `server/mcp/router.ts`, `server/
 - [ ] Pin the SDK compatible with repository Node and Zod, install through the lockfile and record the dependency delta. Keep the feature disabled when configured off and require explicit issuer, resource and client configuration before exposing the endpoint.
 - [ ] Add protected resource metadata and standards-compliant authentication against a configured OAuth issuer. Verify the authenticated browser account when establishing or revoking an identity link. Bind validated issuer/subject/client to the stored Romani workspace and account. Share live role/suspension lookup with existing auth where practical. Use a dedicated migration only where persistence requires it, with the next free migration number and clean upgrade/restart tests.
 - [ ] Enforce tool scopes in the registry and again before dispatch. Strictly reject arbitrary routes, unknown arguments and caller-supplied account/workspace overrides. Test missing/invalid token, wrong issuer/audience/client/scope, revoked link, downgraded role, suspended workspace and disabled runtime.
+- [ ] The configured authorization server owns PKCE. Application linking must prove issuer/subject control through a verified issuer flow with server-held state tied to the authenticated browser session. Test role downgrade, membership change or link revocation during a held write, with zero writes or provider calls after denial.
 
 ### 2. Catalog, documents and attachments
 
 Files: `server/routes/resources.ts`, `server/routes/documents.ts`, `server/routes/files.ts`, `server/services/documentService.ts`, new `server/mcp/documentTools.ts`, `server/mcp/uploadHandoff.ts`, `scripts/verify-mcp-documents.test.mjs`.
 
-- [ ] Register `list_documents`, `get_document_fields`, `create_category`, `prepare_document_upload` and `create_document`. Reuse existing field contracts, including optional values, and the catalog resolution and editor checks on creation.
-- [ ] Add a short-lived authenticated browser upload handoff. Reuse existing staged upload validation and document creation's atomic claim; account and workspace must match on all lookup/claim paths. Accept controlled native attachment references only after validating the actual client's supported transfer contract. Keep browser handoff working independently and record any unsupported native flow.
+- [ ] Register `list_documents`, `get_document_fields`, `create_category`, `prepare_document_upload` and `create_document`. Use the actual repository field contract including optional values; expose only `document_types` for category creation. Keep managed fields, raw upload identifiers and generic routes out of tool inputs.
+- [ ] Verify `name`/`name_ar` for document types and enumerate writable document fields from the repository contract, including number, issue date, notes and the Other ministry/entity-name case. Test MIME/content mismatch, a truncated image, two accounts inside one workspace, an unbound REST upload and a failed create followed by a corrected retry.
+- [ ] Add a short-lived authenticated one-file browser upload handoff. Validate actual bytes and size before staging. Reuse document creation's atomic claim with mandatory account, workspace and handoff binding. Recheck authorization under the existing coordinator before mutation. Claude uses this browser upload flow. ChatGPT's optional native file-input adapter stays disabled unless its trusted download-origin policy and bounds are verified; use the browser flow by default.
 - [ ] Exercise all supported create fields, PDF/image success, invalid bytes and sizes, duplicate claim, expired reference and attempts to read or attach another workspace's inputs. Preserve existing browser upload semantics.
 
 ### 3. Settings and recipients
@@ -32,14 +34,16 @@ Files: `server/routes/settings.ts`, `server/notifications/whatsapp/routes.ts`, `
 
 - [ ] Register `get_reminder_settings`, `update_reminder_settings`, `get_email_settings`, `update_email_settings`, `add_email_recipient`, `list_whatsapp_recipients`, `add_whatsapp_recipient` and `update_whatsapp_recipient`. Create a safe output projection; allow only the fields listed by the tool schema. Reuse existing validators and shared write operations. Update email lists atomically against current stored values and preserve all untouched settings.
 - [ ] Prove owner-only writes, normalization and deduplication, concurrency behavior, and refusal of secret fields, unknown fields and non-platform changes to the global schedule. Verify no implicit send happens as a tool side effect.
+- [ ] Check owner-only settings reads, legacy admin compatibility and viewer/editor refusals. List the allowed settings keys explicitly, exclude AI and pairing keys, and run the email recipient read/dedupe/write in one guarded operation. New management recipients default to disabled.
 
 ### 4. WhatsApp confirmation and audit
 
 Files: `server/whatsapp/messageClient.ts`, new `server/mcp/whatsappTools.ts`, `server/mcp/confirmation.ts`, `server/mcp/audit.ts`, `scripts/verify-mcp-confirmation.test.mjs`.
 
 - [ ] Register `prepare_whatsapp_message` and `get_whatsapp_confirmation_status`. Render the confirmation in Romani from the stored immutable recipient and text, with browser-session authorization, escaped output and CSRF protection. Keep the browser confirmation action outside the MCP tool registry.
-- [ ] Persist approvals and claim the pending record once before dispatch. Verify five-minute expiry, identity and live recipient status at claim. Send through the existing scoped WhatsApp transport without auto-retrying an uncertain result. Record outcome and sanitize errors; clear temporary message text on terminal state or expiry.
+- [ ] Persist approvals and claim the pending record once before dispatch. Verify five-minute expiry, identity and live recipient status under the coordinator at claim. Reject destination/content drift and use the stored snapshot. Send through the existing workspace-specific WhatsApp transport. Keep manual approvals outside the automated retry queue. Provider rejection, retryable failure and uncertainty all consume the approval. On restart, an interrupted claimed approval stays consumed and is reported as unknown. Clear temporary message text on terminal state or expiry.
 - [ ] With injected fake transport, verify zero calls before a real confirm, forged/expired/cross-user rejection, revocation during confirmation, concurrent confirmation, and a restart after an ambiguous provider result. Prove at most one outbound attempt per approval.
+- [ ] Test GET/HEAD from a link preview, bearer-only POST, missing or foreign-session CSRF, foreign origin, modified input and escaped message text. Exercise the browser confirmation button with synthetic data. Test 20 concurrent confirmations plus crash recovery before the provider call and after provider acceptance. The durable transition is `pending → dispatching → accepted | rejected | unknown`; no terminal state retries.
 
 ### 5. Integration, checks and handback
 
