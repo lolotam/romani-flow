@@ -1,6 +1,5 @@
-import { useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
-import { Server, Eye, EyeOff, CheckCircle2, AlertCircle, RefreshCw, Trash2, Send } from 'lucide-react';
+import { Server, CheckCircle2, AlertCircle, RefreshCw, Trash2, Send } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -10,6 +9,7 @@ import { Badge } from '@/components/ui/badge';
 import { useLanguage } from '@/contexts/LanguageContext';
 import type { SmtpDetails } from '@/lib/api';
 import type { SmtpForm } from '@/hooks/useEmailSettings';
+import { SmtpPasswordField } from './SmtpPasswordField';
 
 interface SmtpConfigCardProps {
   details: SmtpDetails | null;
@@ -31,7 +31,6 @@ export function SmtpConfigCard({
   onTest,
 }: SmtpConfigCardProps) {
   const { t, language } = useLanguage();
-  const [showPassword, setShowPassword] = useState(false);
   const patch = (values: Partial<SmtpForm>) => setForm((curr) => ({ ...curr, ...values }));
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -120,26 +119,13 @@ export function SmtpConfigCard({
             </div>
 
             <div>
-              <Label htmlFor="smtp_pass">{t('settings.email.smtpPassLabel')}</Label>
-              <div className="relative">
-                <Input
-                  id="smtp_pass"
-                  type={showPassword ? 'text' : 'password'}
-                  // The browser must not fill the site login password into the SMTP app password.
-                  autoComplete="new-password"
-                  dir="ltr"
-                  placeholder={details?.isCustom ? '••••••••••••••••' : ''}
-                  value={form.pass}
-                  onChange={(e) => patch({ pass: e.target.value })}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 end-0 flex items-center pe-3 text-muted-foreground hover:text-foreground"
-                >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+              <SmtpPasswordField
+                id="smtp_pass"
+                label={t('settings.email.smtpPassLabel')}
+                stored={details?.isCustom === true}
+                value={form.pass}
+                onChange={pass => patch({ pass })}
+              />
             </div>
 
             <div className="md:col-span-2">

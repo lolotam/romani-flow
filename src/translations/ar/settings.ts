@@ -86,6 +86,7 @@ export const settings = {
     smtpSecureLabel: 'اتصال مشفر (SSL/TLS)',
     smtpUserLabel: 'اسم المستخدم / البريد',
     smtpPassLabel: 'كلمة مرور التطبيق (App Password)',
+    smtpPasswordSaved: 'كلمة المرور محفوظة',
     smtpFromLabel: 'عنوان البريد المُرسِل (From)',
     smtpSaveButton: 'حفظ إعدادات SMTP',
     smtpDeleteButton: 'استعادة إعدادات المنصة الافتراضية',
