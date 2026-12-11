@@ -37,18 +37,30 @@ export default function Settings() {
   const editable = canEdit(user?.role);
   const showWhatsApp = owner && whatsappAvailable;
   const [activeTab, setActiveTab] = useState(owner ? 'email' : 'appearance');
-  const visibleTabs = [
-    ...(owner ? ['email'] : []),
-    ...(showWhatsApp ? ['whatsapp'] : []),
-    ...(owner ? ['extraction'] : []),
-    'appearance',
-    'companies',
-    'positions',
-    'documents',
-    'ministries',
-    ...(owner ? ['backup'] : []),
+  const navigation = [
+    { label: t('settings.navigation.communication'), sections: [
+      { id: 'email', label: t('settings.tabs.email'), icon: Mail, visible: owner },
+      { id: 'whatsapp', label: t('settings.tabs.whatsapp'), icon: QrCode, visible: showWhatsApp },
+      { id: 'extraction', label: t('extraction.title'), icon: FileScan, visible: owner },
+    ] },
+    { label: t('settings.navigation.catalogs'), sections: [
+      { id: 'companies', label: t('settings.tabs.companies'), icon: Building2, visible: true },
+      { id: 'positions', label: t('settings.tabs.positions'), icon: UserCog, visible: true },
+      { id: 'documents', label: t('settings.tabs.documents'), icon: FileText, visible: true },
+      { id: 'ministries', label: t('settings.tabs.ministries'), icon: Shield, visible: true },
+    ] },
+    { label: t('settings.navigation.preferences'), sections: [
+      { id: 'appearance', label: t('settings.tabs.appearance'), icon: Moon, visible: true },
+      { id: 'backup', label: t('settings.tabs.backup'), icon: Database, visible: owner },
+    ] },
   ];
-  const selectedTab = visibleTabs.includes(activeTab) ? activeTab : visibleTabs[0];
+  const groups = navigation.map(group => ({
+    ...group,
+    sections: group.sections.filter(section => section.visible),
+  })).filter(group => group.sections.length > 0);
+  const selectedTab = groups.some(group => group.sections.some(section => section.id === activeTab))
+    ? activeTab
+    : owner ? 'email' : 'appearance';
   const [whatsappRefreshKey, setWhatsAppRefreshKey] = useState(0);
   const refreshWhatsAppSettings = useCallback(() => setWhatsAppRefreshKey(value => value + 1), []);
   const [isLoading, setIsLoading] = useState(true);
@@ -243,17 +255,34 @@ export default function Settings() {
         </motion.div>
 
         <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.1 }}>
-          <Tabs dir={isRTL ? 'rtl' : 'ltr'} value={selectedTab} onValueChange={setActiveTab} className="space-y-6">
-            <TabsList className="grid h-auto w-full grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-1">
-              {owner && <TabsTrigger value="email" className="flex items-center gap-2"><Mail className="h-4 w-4" /><span>{t('settings.tabs.email')}</span></TabsTrigger>}
-              {showWhatsApp && <TabsTrigger value="whatsapp" className="flex items-center gap-2"><QrCode className="h-4 w-4" /><span>{t('settings.tabs.whatsapp')}</span></TabsTrigger>}
-              {owner && <TabsTrigger value="extraction" className="flex items-center gap-2"><FileScan className="h-4 w-4" /><span>{t('extraction.title')}</span></TabsTrigger>}
-              <TabsTrigger value="appearance" className="flex items-center gap-2"><Moon className="h-4 w-4" /><span>{t('settings.tabs.appearance')}</span></TabsTrigger>
-              <TabsTrigger value="companies" className="flex items-center gap-2"><Building2 className="h-4 w-4" /><span>{t('settings.tabs.companies')}</span></TabsTrigger>
-              <TabsTrigger value="positions" className="flex items-center gap-2"><UserCog className="h-4 w-4" /><span>{t('settings.tabs.positions')}</span></TabsTrigger>
-              <TabsTrigger value="documents" className="flex items-center gap-2"><FileText className="h-4 w-4" /><span>{t('settings.tabs.documents')}</span></TabsTrigger>
-              <TabsTrigger value="ministries" className="flex items-center gap-2"><Shield className="h-4 w-4" /><span>{t('settings.tabs.ministries')}</span></TabsTrigger>
-              {owner && <TabsTrigger value="backup" className="flex items-center gap-2"><Database className="h-4 w-4" /><span>{t('settings.tabs.backup')}</span></TabsTrigger>}
+          <Tabs dir={isRTL ? 'rtl' : 'ltr'} orientation="vertical" activationMode="manual"
+            value={selectedTab} onValueChange={setActiveTab}
+            className="grid min-w-0 items-start gap-4 [&>[role=tabpanel]]:mt-0 [&>[role=tabpanel]]:min-w-0 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-6">
+            <div className="grid gap-2 lg:hidden">
+              <Label htmlFor="settings-section">{t('settings.navigation.section')}</Label>
+              <select id="settings-section" value={selectedTab} onChange={event => setActiveTab(event.target.value)}
+                className="min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {groups.map(group => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.sections.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+            <TabsList aria-label={t('settings.navigation.section')}
+              className="hidden h-auto flex-col items-stretch gap-4 rounded-xl border border-border bg-card p-3 lg:flex">
+              {groups.map(group => (
+                <div key={group.label} role="presentation" className="grid min-w-0 gap-2">
+                  <span aria-hidden="true" className="px-3 text-xs font-semibold text-muted-foreground">{group.label}</span>
+                  {group.sections.map(({ id, label, icon: Icon }) => (
+                    <TabsTrigger key={id} value={id}
+                      className="min-h-11 w-full justify-start gap-2.5 whitespace-normal rounded-lg border border-transparent text-start hover:bg-muted data-[state=active]:border-primary/25 data-[state=active]:bg-primary/10 data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-none">
+                      <Icon aria-hidden="true" className="h-4 w-4 shrink-0" />
+                      <span>{label}</span>
+                    </TabsTrigger>
+                  ))}
+                </div>
+              ))}
             </TabsList>
 
             {owner && <TabsContent value="email">
