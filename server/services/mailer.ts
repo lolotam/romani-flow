@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+import { checkServerIdentity } from 'node:tls';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { AppConfig } from '../config.js';
 import { isSmtpConfigured } from '../config.js';
@@ -7,8 +9,7 @@ import type { Scope } from '../repositories/base.js';
 import { LEGACY_WORKSPACE_ID } from '../repositories/workspaces.js';
 import { getWorkspaceSmtp } from '../repositories/smtpSettings.js';
 import { getMemberSmtp, legacyEnvironmentSmtpRetired } from '../repositories/memberSmtp.js';
-import { createSecureLookup } from './smtpSecurity.js';
-import { createSmtpDestinationPolicy, type SmtpDestinationPolicy } from './smtpDestination.js';
+import { allowsPlaintextSmtp, normalizeSmtpHost, pinSmtpDestination } from './smtpDestination.js';
 import { createCredentialEncryption, CredentialEncryptionError, MEMBER_SMTP_AAD } from './credentialEncryption.js';
 import { MailError } from './mailError.js';
 import { runtimeSnapshot } from './runtime.js';
@@ -51,11 +52,11 @@ export interface MailResult {
  * The relay one message leaves through.
  *
  * The origin is named so the container log can say which relay answered and
- * how long it took. It never carries the password: the sealed password is
- * opened inside the transporter and never leaves it.
+ * how long it took. Credentials are confined to the transport factory and are
+ * never added to the diagnostic line.
  */
 interface RelayOrigin {
-  transporter: Transporter;
+  openTransport: (deadline: number) => Promise<Transporter>;
   from: string;
   kind: 'member' | 'workspace' | 'platform';
   host: string;
@@ -127,12 +128,7 @@ function smtpLine(stage: string, relay: { kind: string; host: string; port: numb
 
 export class Mailer {
   private defaultTransporter: Transporter | null = null;
-  private workspaceTransporters = new Map<string, { transporter: Transporter; from: string; signature: string }>();
-  private readonly policy: SmtpDestinationPolicy;
-
-  constructor(private readonly config: AppConfig, private db?: Db) {
-    this.policy = createSmtpDestinationPolicy(config);
-  }
+  constructor(private readonly config: AppConfig, private db?: Db) {}
 
   setDb(db: Db): void {
     this.db = db;
@@ -188,17 +184,8 @@ export class Mailer {
       );
     }
     return {
-      transporter: nodemailer.createTransport({
-        host: record.host,
-        port: record.port,
-        secure: record.secure,
-        auth: { user: record.username, pass: password },
-        requireTLS: !this.policy.allowsPlaintext(record.host),
-        connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
-        greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
-        socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
-        lookup: createSecureLookup(),
-      } as nodemailer.TransportOptions),
+      openTransport: this.pinnedTransport({ host: record.host, port: record.port, secure: record.secure,
+        user: record.username, pass: password }),
       from: record.senderName ? `${record.senderName} <${record.senderAddress}>` : record.senderAddress,
       kind: 'member',
       host: record.host,
@@ -211,31 +198,34 @@ export class Mailer {
     if (!this.db) return null;
     const custom = getWorkspaceSmtp(this.db, scope.workspaceId);
     if (!custom || !custom.host || !custom.user || !custom.pass || !custom.from) return null;
-    const signature = `${custom.host}:${custom.port}:${custom.user}:${custom.pass}:${custom.from}:${custom.secure}`;
-    const cached = this.workspaceTransporters.get(scope.workspaceId);
-    if (cached && cached.signature === signature) {
-      return { transporter: cached.transporter, from: cached.from, kind: 'workspace', host: custom.host, port: custom.port };
-    }
-    const transporter = nodemailer.createTransport({
-      host: custom.host,
-      port: custom.port,
-      secure: custom.secure,
-      auth: {
-        user: custom.user,
-        pass: custom.pass,
-      },
-      requireTLS: !this.policy.allowsPlaintext(custom.host),
-      connectionTimeout: SMTP_CONNECTION_TIMEOUT_MS,
-      greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
-      socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
-      lookup: createSecureLookup(),
-    } as nodemailer.TransportOptions);
-    this.workspaceTransporters.set(scope.workspaceId, {
-      transporter,
-      from: custom.from,
-      signature,
-    });
-    return { transporter, from: custom.from, kind: 'workspace', host: custom.host, port: custom.port };
+    return {
+      openTransport: this.pinnedTransport({ ...custom, pass: custom.pass }),
+      from: custom.from, kind: 'workspace', host: custom.host, port: custom.port,
+    };
+  }
+
+  private pinnedTransport(relay: { host: string; port: number; secure: boolean; user: string; pass: string }) {
+    const hostname = normalizeSmtpHost(relay.host);
+    return async (deadline: number): Promise<Transporter> => {
+      const dnsBudget = Math.min(SMTP_CONNECTION_TIMEOUT_MS, deadline - performance.now());
+      if (dnsBudget <= 0) throw new MailTimeoutError(0);
+      const address = await withDeadline(pinSmtpDestination(this.config, hostname), dnsBudget);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new MailTimeoutError(0);
+      return nodemailer.createTransport({
+        host: address,
+        port: relay.port,
+        secure: relay.secure,
+        auth: { user: relay.user, pass: relay.pass },
+        requireTLS: !allowsPlaintextSmtp(this.config, hostname),
+        tls: isIP(hostname)
+          ? { checkServerIdentity: (_name, cert) => checkServerIdentity(hostname, cert) }
+          : { servername: hostname },
+        connectionTimeout: Math.min(SMTP_CONNECTION_TIMEOUT_MS, remaining),
+        greetingTimeout: SMTP_GREETING_TIMEOUT_MS,
+        socketTimeout: SMTP_SOCKET_TIMEOUT_MS,
+      });
+    };
   }
 
   /** The relay of the platform environment, when the environment has one. */
@@ -256,7 +246,7 @@ export class Mailer {
       });
     }
     return {
-      transporter: this.defaultTransporter,
+      openTransport: async () => this.defaultTransporter!,
       from: this.config.smtp.from,
       kind: 'platform',
       host: this.config.smtp.host,
@@ -321,7 +311,7 @@ export class Mailer {
   async send(
     message: MailMessage,
     scope?: Scope,
-    options: { deadlineMs?: number; workspaceOnly?: boolean } = {},
+    options: { deadlineMs?: number; deadlineAt?: number; workspaceOnly?: boolean } = {},
   ): Promise<MailResult> {
     const relay = this.getTransport(scope, options.workspaceOnly === true);
     return this.deliver(message, relay, options);
@@ -355,9 +345,9 @@ export class Mailer {
   private async deliver(
     message: MailMessage,
     relay: RelayOrigin,
-    options: { deadlineMs?: number },
+    options: { deadlineMs?: number; deadlineAt?: number },
   ): Promise<MailResult> {
-    const { transporter, from } = relay;
+    const { from } = relay;
     const to = emailIdentities(message.to);
     const cc = message.cc ? emailIdentities(message.cc).filter(address => !to.some(primary => emailIdentity(primary) === emailIdentity(address))) : undefined;
     const bcc = message.bcc ? emailIdentities(message.bcc).filter(address => ![...to, ...(cc ?? [])].some(primary => emailIdentity(primary) === emailIdentity(address))) : undefined;
@@ -377,6 +367,10 @@ export class Mailer {
     console.log(smtpLine('start', relay, `recipients=${to.length}`));
 
     try {
+      const deadline = options.deadlineAt ?? (options.deadlineMs ? performance.now() + options.deadlineMs : Infinity);
+      const transporter = await relay.openTransport(deadline);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new MailTimeoutError(0);
       const info = await withDeadline(
         transporter.sendMail({
           from,
@@ -392,7 +386,7 @@ export class Mailer {
             contentType: attachment.contentType,
           })),
         }),
-        options.deadlineMs ?? 0,
+        Number.isFinite(remaining) ? remaining : 0,
       );
 
       const accepted = emailIdentities((info.accepted ?? []).map((address: unknown) => String(address))).map(emailIdentity);
@@ -446,8 +440,11 @@ export class Mailer {
     }
 
     try {
-      const { transporter } = this.getTransport(scope);
-      await transporter.verify();
+      const deadline = performance.now() + SMTP_CONNECTION_TIMEOUT_MS + SMTP_GREETING_TIMEOUT_MS + SMTP_SOCKET_TIMEOUT_MS;
+      const transporter = await this.getTransport(scope).openTransport(deadline);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new MailTimeoutError(0);
+      await withDeadline(transporter.verify(), remaining);
       return { ok: true, message: 'SMTP connection succeeded.' };
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);

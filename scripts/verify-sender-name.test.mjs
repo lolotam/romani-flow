@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import nodemailer from 'nodemailer';
+import dns from 'node:dns';
 import { reminderApi } from './fixtures/whatsapp-api.mjs';
 import { plantLegacyFiles } from './fixtures/workspace-b.mjs';
 import { APP_ENCRYPTION_KEY } from './fixtures/member-smtp.mjs';
@@ -50,6 +51,8 @@ async function saveRelayOverApi(f, senderName) {
 }
 
 function withMail(t, run) {
+  t.mock.method(dns.promises, 'resolve4', async () => ['127.0.0.1']);
+  t.mock.method(dns.promises, 'resolve6', async () => []);
   const calls = [];
   t.mock.method(nodemailer, 'createTransport', () => ({
     verify: async () => true,

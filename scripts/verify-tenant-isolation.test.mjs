@@ -53,6 +53,7 @@ function withMail(t, run) {
   }));
   return reminderApi(f => run(f, calls), undefined, {
     SMTP_HOST: '127.0.0.1', SMTP_PORT: '2525', SMTP_USER: 'synthetic', SMTP_PASS: randomBytes(24).toString('hex'), SMTP_FROM: 'synthetic@example.invalid',
+    SMTP_ALLOWED_HOSTS: '127.0.0.1',
   });
 }
 

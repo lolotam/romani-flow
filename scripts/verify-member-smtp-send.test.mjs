@@ -1,4 +1,5 @@
 import test from 'node:test';
+import './verify-smtp-destination.test.mjs';
 import assert from 'node:assert/strict';
 import { reminderApi } from './fixtures/whatsapp-api.mjs';
 import { addWorkspaceB, B } from './fixtures/workspace-b.mjs';

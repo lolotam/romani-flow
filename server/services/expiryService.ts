@@ -418,7 +418,7 @@ async function sendReportGroup(db: Db, scope: Scope, mailer: Mailer, triggerSour
       subject,
       text: expiryReportText(finalReport),
       html: expiryReportHtml(finalReport),
-    }, scope), deadline - performance.now());
+    }, scope, { deadlineAt: deadline }), deadline - performance.now());
 
     // Only the recipients that accepted the message are marked as notified, so a
     // rejected recipient is retried on its own while the others are not.
@@ -470,7 +470,7 @@ async function sendReportGroup(db: Db, scope: Scope, mailer: Mailer, triggerSour
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
 
-    const uncertain = error instanceof EmailDeadlineError || (error instanceof MailError && error.code === 'send_failed');
+    const uncertain = error instanceof EmailDeadlineError || (error instanceof MailError && ['send_failed', 'smtp_timeout'].includes(error.code));
     finishEmailAttempt(db, scope, logId, { status: uncertain ? 'unknown' : 'failed', error: detail });
 
     setSetting(db, scope, 'email.last_result', `failed: ${detail}`);
