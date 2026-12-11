@@ -3,6 +3,13 @@ export const settings = {
   title: 'Settings',
   subtitle: 'Manage system settings and configurations',
 
+  navigation: {
+    section: 'Settings section',
+    communication: 'Communications & AI',
+    catalogs: 'Reference lists',
+    preferences: 'Preferences & data',
+  },
+
   // Tabs
   tabs: {
     whatsapp: 'WhatsApp',

@@ -3,6 +3,13 @@ export const settings = {
   title: 'الإعدادات',
   subtitle: 'إدارة إعدادات النظام والتكوينات',
 
+  navigation: {
+    section: 'قسم الإعدادات',
+    communication: 'التواصل والذكاء الاصطناعي',
+    catalogs: 'القوائم المرجعية',
+    preferences: 'التفضيلات والبيانات',
+  },
+
   // Tabs
   tabs: {
     whatsapp: 'واتساب',
