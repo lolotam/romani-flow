@@ -9,13 +9,14 @@ import { EmailConfigCard } from './EmailConfigCard';
 import { EmailLogCard } from './EmailLogCard';
 import { ExpiryPreviewCard } from './ExpiryPreviewCard';
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
 /**
  * The e-mail tab. All state is on the server; this component wires the
  * hook to the cards and tells the user how each action went.
  */
 export default function EmailSettings() {
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const { toast } = useToast();
   const { scheduleEditable } = useAuth();
   const state = useEmailSettings();
@@ -39,65 +40,87 @@ export default function EmailSettings() {
     </div>;
   }
 
+  // Keep the cards mounted so changing tabs preserves unsaved edits and in-flight actions.
+  const panelClass = 'min-w-0 space-y-6 data-[state=inactive]:hidden';
+  const tabClass = 'min-h-11 whitespace-normal text-center data-[state=active]:bg-primary/10 data-[state=active]:font-semibold';
   return (
-    <div className="space-y-6">
-      <SmtpConfigCard
-        details={state.smtpDetails}
-        form={state.smtpForm}
-        setForm={state.setSmtpForm}
-        busy={state.busy}
-        onSave={async (payload) => {
-          const res = await state.saveSmtp(payload);
-          report(
-            res,
-            L('تم حفظ وتفعيل إعدادات SMTP بنجاح', 'SMTP settings saved and verified'),
-            L('تعذر حفظ إعدادات SMTP', 'Could not save SMTP settings'),
-          );
-        }}
-        onDelete={async () => {
-          const res = await state.deleteSmtp();
-          report(
-            res,
-            L('تمت إزالة إعدادات SMTP المخصصة', 'Custom SMTP removed'),
-            L('تعذر حذف إعدادات SMTP', 'Could not delete SMTP settings'),
-          );
-        }}
-        onTest={async () => {
-          const res = await state.sendTest();
-          report(
-            res,
-            L('تم إرسال رسالة التجربة بنجاح', 'Test message sent successfully'),
-            L('تعذر إرسال التجربة', 'The test could not be sent'),
-          );
-        }}
-      />
-      <MemberSmtpCard />
-      <NotificationSenderCard />
-      <EmailConfigCard
-        form={state.form}
-        setForm={state.setForm}
-        smtp={state.smtp}
-        cron={state.cron}
-        busy={state.busy}
-        onToggleInterval={state.toggleInterval}
-        scheduleEditable={scheduleEditable}
-        onSave={async () =>
-          report(await state.save(), L('تم حفظ الإعدادات', 'Settings saved'), L('تعذر حفظ الإعدادات', 'Settings were not saved'))
-        }
-        onTest={async () =>
-          report(await state.sendTest(), L('تم إرسال رسالة التجربة', 'Test message sent'), L('تعذر إرسال التجربة', 'The test could not be sent'))
-        }
-      />
-      <ExpiryPreviewCard
-        preview={state.preview}
-        canSend={Boolean(state.smtp?.configured) && state.form.enabled}
-        isSending={state.busy === 'report'}
-        onRefresh={() => void state.refresh()}
-        onSend={async () =>
-          report(await state.sendReport(), L('تم إرسال التقرير', 'Report sent'), L('تعذر إرسال التقرير', 'The report could not be sent'))
-        }
-      />
-      <EmailLogCard entries={state.log} />
-    </div>
+    <Tabs dir={language === 'ar' ? 'rtl' : 'ltr'} defaultValue="smtp" className="min-w-0 space-y-4">
+      <TabsList aria-label={L('أقسام البريد الإلكتروني', 'Email sections')}
+        className="grid h-auto w-full grid-cols-2 gap-2 bg-card p-2 md:grid-cols-3 2xl:grid-cols-5">
+        <TabsTrigger value="log" className={tabClass}>{L('سجل الإرسال', 'Send log')}</TabsTrigger>
+        <TabsTrigger value="preview" className={tabClass}>{L('معاينة التقرير القادم', 'Upcoming report preview')}</TabsTrigger>
+        <TabsTrigger value="smtp" className={tabClass}>{t('settings.email.smtpTitle')}</TabsTrigger>
+        <TabsTrigger value="personal" className={tabClass}>{t('settings.memberSmtp.title')}</TabsTrigger>
+        <TabsTrigger value="sender" className={tabClass}>{t('settings.notificationSender.title')}</TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="log" forceMount className={panelClass}>
+        <EmailLogCard entries={state.log} />
+      </TabsContent>
+      <TabsContent value="preview" forceMount className={panelClass}>
+        <ExpiryPreviewCard
+          preview={state.preview}
+          canSend={Boolean(state.smtp?.configured) && state.form.enabled}
+          isSending={state.busy === 'report'}
+          onRefresh={() => void state.refresh()}
+          onSend={async () =>
+            report(await state.sendReport(), L('تم إرسال التقرير', 'Report sent'), L('تعذر إرسال التقرير', 'The report could not be sent'))
+          }
+        />
+      </TabsContent>
+      <TabsContent value="smtp" forceMount className={panelClass}>
+        <SmtpConfigCard
+          details={state.smtpDetails}
+          form={state.smtpForm}
+          setForm={state.setSmtpForm}
+          busy={state.busy}
+          onSave={async (payload) => {
+            const res = await state.saveSmtp(payload);
+            report(
+              res,
+              L('تم حفظ وتفعيل إعدادات SMTP بنجاح', 'SMTP settings saved and verified'),
+              L('تعذر حفظ إعدادات SMTP', 'Could not save SMTP settings'),
+            );
+          }}
+          onDelete={async () => {
+            const res = await state.deleteSmtp();
+            report(
+              res,
+              L('تمت إزالة إعدادات SMTP المخصصة', 'Custom SMTP removed'),
+              L('تعذر حذف إعدادات SMTP', 'Could not delete SMTP settings'),
+            );
+          }}
+          onTest={async () => {
+            const res = await state.sendTest();
+            report(
+              res,
+              L('تم إرسال رسالة التجربة بنجاح', 'Test message sent successfully'),
+              L('تعذر إرسال التجربة', 'The test could not be sent'),
+            );
+          }}
+        />
+      </TabsContent>
+      <TabsContent value="personal" forceMount className={panelClass}>
+        <MemberSmtpCard />
+      </TabsContent>
+      <TabsContent value="sender" forceMount className={panelClass}>
+        <NotificationSenderCard />
+        <EmailConfigCard
+          form={state.form}
+          setForm={state.setForm}
+          smtp={state.smtp}
+          cron={state.cron}
+          busy={state.busy}
+          onToggleInterval={state.toggleInterval}
+          scheduleEditable={scheduleEditable}
+          onSave={async () =>
+            report(await state.save(), L('تم حفظ الإعدادات', 'Settings saved'), L('تعذر حفظ الإعدادات', 'Settings were not saved'))
+          }
+          onTest={async () =>
+            report(await state.sendTest(), L('تم إرسال رسالة التجربة', 'Test message sent'), L('تعذر إرسال التجربة', 'The test could not be sent'))
+          }
+        />
+      </TabsContent>
+    </Tabs>
   );
 }
