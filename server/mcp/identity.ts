@@ -65,26 +65,21 @@ export function assertScope(principal: McpPrincipal, scope: McpScopeName): void 
 }
 
 export function assertRole(principal: McpPrincipal, role: 'owner' | 'admin' | 'editor' | 'viewer'): void {
-  const rank = { viewer: 0, editor: 1, admin: 2, owner: 3 } as const;
-  const have = rank[(principal.user.role as keyof typeof rank) ?? 'viewer'] ?? 0;
-  const need = rank[role];
+  const rank = new Map([['viewer', 0], ['editor', 1], ['admin', 2], ['owner', 2]]);
+  const have = rank.get(principal.user.role) ?? -1;
+  const need = rank.get(role)!;
   if (have < need) {
     throw Object.assign(new Error('Insufficient role.'), { status: 403, code: 'forbidden' });
   }
 }
 
 export function livePrincipal(db: Db, principal: McpPrincipal): McpPrincipal {
-  const user = findAdminById(db, principal.user.id);
-  if (!user || !user.is_active) {
-    throw Object.assign(new Error('Account is not active.'), { status: 401, code: 'mcp_account_inactive' });
+  const current = resolvePrincipal(db, principal.identity);
+  if (current.linkId !== principal.linkId || current.user.id !== principal.user.id ||
+      current.scope.workspaceId !== principal.scope.workspaceId) {
+    throw Object.assign(new Error('MCP identity binding changed.'), { status: 403, code: 'mcp_link_required' });
   }
-  if (isWorkspaceSuspended(db, user.workspace_id)) {
-    throw Object.assign(new Error('Workspace is suspended.'), { status: 403, code: 'workspace_suspended' });
-  }
-  if (user.workspace_id !== principal.scope.workspaceId) {
-    throw Object.assign(new Error('Workspace binding mismatch.'), { status: 403, code: 'mcp_workspace_mismatch' });
-  }
-  return { ...principal, user, scope: { workspaceId: user.workspace_id, accountId: user.id } };
+  return current;
 }
 
 export function getActiveLink(db: Db, identity: Pick<McpIdentity, 'issuer' | 'subject' | 'clientId'>): McpLinkRow | null {
@@ -97,6 +92,9 @@ export function getActiveLink(db: Db, identity: Pick<McpIdentity, 'issuer' | 'su
 }
 
 export function resolvePrincipal(db: Db, identity: McpIdentity): McpPrincipal {
+  if (identity.tokenExpiresAt !== null && Date.parse(identity.tokenExpiresAt) <= Date.now()) {
+    throw Object.assign(new Error('MCP token expired.'), { status: 401, code: 'mcp_invalid_token' });
+  }
   const link = getActiveLink(db, identity);
   if (!link) {
     throw Object.assign(new Error('MCP identity link not found.'), { status: 403, code: 'mcp_link_required' });
@@ -113,8 +111,9 @@ export function resolvePrincipal(db: Db, identity: McpIdentity): McpPrincipal {
   }
   const now = new Date().toISOString();
   db.prepare(`UPDATE mcp_identity_links SET last_seen_at = ?, updated_at = ? WHERE id = ?`).run(now, now, link.id);
+  const approvedScopes = parseStoredScopes(link.scopes_json);
   return {
-    identity,
+    identity: { ...identity, scopes: identity.scopes.filter((scope) => approvedScopes.includes(scope)) },
     user,
     scope: { workspaceId: user.workspace_id, accountId: user.id },
     linkId: link.id,

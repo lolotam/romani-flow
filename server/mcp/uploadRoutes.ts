@@ -10,6 +10,9 @@ import { validateUploadedFile } from './fileValidation.js';
 import { MCP_CSRF_COOKIE, isSameOrigin, issueCsrfToken, verifyCsrfToken } from './csrf.js';
 import { errorPage, escapeHtml, page } from './html.js';
 import { recordMcpAudit } from './audit.js';
+import { assertRole, assertScope, resolvePrincipal } from './identity.js';
+import type { UploadHandoffRow } from './uploadHandoff.js';
+import { RepositoryError } from '../repositories/base.js';
 
 /**
  * The browser upload of a file an assistant asked for.
@@ -40,6 +43,21 @@ export function createMcpUploadHandoffRouter(
     return { id: session.id, token };
   };
 
+  function assertUploadAccess(row: UploadHandoffRow): void {
+    const principal = resolvePrincipal(db, {
+      issuer: row.issuer,
+      subject: row.subject,
+      clientId: row.client_id,
+      scopes: ['documents.write'],
+      tokenExpiresAt: null,
+    });
+    if (principal.user.id !== row.account_id || principal.scope.workspaceId !== row.workspace_id) {
+      throw new Error('Upload identity changed.');
+    }
+    assertRole(principal, 'editor');
+    assertScope(principal, 'documents.write');
+  }
+
   router.get('/:id', (req, res) => {
     const token = typeof req.query.token === 'string' ? req.query.token : '';
     const row = getUploadHandoff(db, String(req.params.id), token);
@@ -59,6 +77,11 @@ export function createMcpUploadHandoffRouter(
     }
     if (session.id !== row.account_id) {
       return res.status(403).type('html').send(errorPage('Wrong account', 'This upload belongs to another account of the workspace.'));
+    }
+    try {
+      assertUploadAccess(row);
+    } catch {
+      return res.status(403).type('html').send(errorPage('Upload refused', 'This account can no longer upload this file.'));
     }
 
     const csrf = issueCsrfToken(config.mcpActionSecret, session.id, session.token);
@@ -85,7 +108,7 @@ export function createMcpUploadHandoffRouter(
     );
   });
 
-  router.post('/:id', upload.single('file'), asyncHandler(async (req, res) => {
+  router.post('/:id', (req, res, next) => {
     const token = typeof req.query.token === 'string' ? req.query.token : '';
     const row = getUploadHandoff(db, String(req.params.id), token);
     if (!row) return res.status(404).type('html').send(errorPage('Upload link not found', 'This upload link is not known.'));
@@ -107,6 +130,19 @@ export function createMcpUploadHandoffRouter(
     if (!isSameOrigin(req.headers.origin, req.headers.host)) {
       return res.status(403).type('html').send(errorPage('Request refused', 'The request did not come from this Romani installation.'));
     }
+    try {
+      assertUploadAccess(row);
+    } catch {
+      return res.status(403).type('html').send(errorPage('Upload refused', 'This account can no longer upload this file.'));
+    }
+    res.locals.uploadHandoff = { row, session, token };
+    next();
+  }, upload.single('file'), asyncHandler(async (req, res) => {
+    const { row, session, token } = res.locals.uploadHandoff as {
+      row: UploadHandoffRow;
+      session: NonNullable<ReturnType<typeof initiatingSession>>;
+      token: string;
+    };
 
     const field = req.body?.csrf_token;
     const cookie = req.cookies?.[MCP_CSRF_COOKIE];
@@ -136,7 +172,17 @@ export function createMcpUploadHandoffRouter(
     const uploads = await documents.stageUploads(
       { workspaceId: row.workspace_id, accountId: row.account_id },
       [{ buffer: file.buffer, originalname: file.originalname, mimetype: check.mimeType as string }],
-      undefined,
+      () => {
+        const current = getUploadHandoff(db, row.id, token);
+        if (current?.status !== 'pending' || Date.parse(current.expires_at) <= Date.now()) {
+          throw new RepositoryError('Upload link is no longer active.', 'upload_handoff_used', 409);
+        }
+        try {
+          assertUploadAccess(current);
+        } catch {
+          throw new RepositoryError('This account can no longer upload this file.', 'forbidden', 403);
+        }
+      },
       { userId: row.account_id, scope: `mcp:${row.id}` },
     );
     const upload = uploads[0];
@@ -150,6 +196,12 @@ export function createMcpUploadHandoffRouter(
       mimeType: check.mimeType as string,
     });
     if (!marked) {
+      await documents.abandonStagedUpload(
+        { workspaceId: row.workspace_id, accountId: row.account_id },
+        upload.uploadId,
+        { userId: row.account_id, scope: `mcp:${row.id}` },
+        () => {},
+      );
       return res.status(409).type('html').send(errorPage('Upload link is not active', 'This upload link is no longer active.'));
     }
 

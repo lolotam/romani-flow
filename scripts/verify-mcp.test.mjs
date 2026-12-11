@@ -3,7 +3,8 @@ import test from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { randomBytes } from 'node:crypto';
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { SignJWT } from 'jose';
 import { loadConfig } from '../server/config.ts';
 import { openDatabase } from '../server/db/connection.ts';
 import { runMigrations } from '../server/db/migrator.ts';
@@ -14,6 +15,7 @@ import { issueCsrfToken, verifyCsrfToken } from '../server/mcp/csrf.ts';
 import { detectFileType, validateUploadedFile } from '../server/mcp/fileValidation.ts';
 import { signPayload, verifyPayload } from '../server/mcp/crypto.ts';
 import { upsertLink, resolvePrincipal, revokeLinks } from '../server/mcp/identity.ts';
+import { createVerifier } from '../server/mcp/auth.ts';
 
 /**
  * The units of the MCP connector.
@@ -31,6 +33,7 @@ function makeConfig(overrides = {}) {
     ROMANI_MCP_ISSUER: 'http://127.0.0.1:43123/api/mcp/oauth',
     ROMANI_MCP_RESOURCE: 'http://127.0.0.1:43123/api/mcp',
     ROMANI_MCP_ALLOWED_CLIENT_IDS: 'chatgpt',
+    ROMANI_MCP_CLIENT_REDIRECT_URIS: '{"chatgpt":["https://assistant.example/callback"]}',
     ROMANI_PUBLIC_BASE_URL: 'http://127.0.0.1:43123',
     ROMANI_MCP_ACTION_SECRET: randomBytes(32).toString('hex'),
     ...overrides,
@@ -62,6 +65,8 @@ test('the identity link binds to the workspace of the account and resolves it li
   const principal = resolvePrincipal(db, identity);
   assert.equal(principal.user.id, 'u1');
   assert.equal(principal.scope.workspaceId, 'ws1');
+  const scoped = resolvePrincipal(db, { ...identity, scopes: ['documents.read', 'documents.write'] });
+  assert.deepEqual(scoped.identity.scopes, ['documents.read']);
 
   // A deactivated account fails closed.
   db.prepare(`UPDATE admin_users SET is_active=0 WHERE id='u1'`).run();
@@ -73,6 +78,21 @@ test('the identity link binds to the workspace of the account and resolves it li
   assert.equal(revoked, 1);
   assert.throws(() => resolvePrincipal(db, identity), /link not found/i);
   close();
+});
+
+test('an access token must have an expiration even if its signature is valid', async () => {
+  const config = makeConfig();
+  const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const verifier = createVerifier(config, { localPublicKey: publicKey });
+  const claimSet = () => new SignJWT({ client_id: 'chatgpt', scope: 'documents.read' })
+    .setProtectedHeader({ alg: 'RS256' })
+    .setIssuer(config.mcpIssuer)
+    .setAudience(config.mcpResource)
+    .setSubject('synthetic-grant');
+  const valid = await claimSet().setExpirationTime('5m').sign(privateKey);
+  assert.equal((await verifier(valid)).identity.subject, 'synthetic-grant');
+  const incomplete = await claimSet().sign(privateKey);
+  await assert.rejects(verifier(incomplete), /Invalid MCP access token/);
 });
 
 test('the claim of an upload handoff belongs to exactly one caller', () => {
@@ -106,6 +126,9 @@ test('the claim of an upload handoff belongs to exactly one caller', () => {
   // Another account of the workspace never reaches the reference.
   const other = { ...principal, user: { id: 'u2' }, scope: { workspaceId: 'ws1', accountId: 'u2' } };
   assert.throws(() => claimUploadHandoff(db, other, handoff.handoffId), /not found/i);
+  releaseUploadHandoff(db, principal, handoff.handoffId);
+  db.prepare('UPDATE mcp_upload_handoffs SET expires_at=? WHERE id=?').run('2000-01-01T00:00:00.000Z', handoff.handoffId);
+  assert.throws(() => claimUploadHandoff(db, principal, handoff.handoffId), /expired/i);
   close();
 });
 

@@ -1,4 +1,5 @@
 import type { Db } from '../../db/connection.js';
+import { cancelPendingConfirmations } from '../../mcp/confirmation.js';
 import { RepositoryError, type Scope } from '../../repositories/base.js';
 import { getBoolean, getString, isTenantSetting, PLATFORM, setSetting, setSettings, type SettingValue } from '../../repositories/settings.js';
 import { LEGACY_WORKSPACE_ID, isWorkspaceSuspended } from '../../repositories/workspaces.js';
@@ -147,6 +148,7 @@ export class WhatsAppReminders {
     const platform = Object.fromEntries(entries.filter(([key]) => !isTenantSetting(key)));
     atomic(this.db, () => {
       setSettings(this.db, scope, tenant);
+      if (tenant['whatsapp.enabled'] === false) cancelPendingConfirmations(this.db, scope.workspaceId);
       setSettings(this.db, PLATFORM, platform);
       this.reconcile();
     });

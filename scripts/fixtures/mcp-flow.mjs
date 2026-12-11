@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -77,7 +78,6 @@ export async function link(f, options = {}) {
     raw: true,
     body: form({
       link_state: fields.link_state,
-      scopes: scope,
       csrf_token: fields.csrf_token,
     }),
     headers: {
@@ -107,8 +107,9 @@ export async function link(f, options = {}) {
     user: null,
   });
   assertStatus(token, 200, 'The token endpoint answers with a token.');
+  assert.equal(token.headers.get('cache-control'), 'no-store');
 
-  return { token: token.json.access_token, code, redirectUri, clientId, scope };
+  return { token: token.json.access_token, code, redirectUri, clientId, scope: token.json.scope };
 }
 
 /** Calls a tool through the MCP client of the SDK. */

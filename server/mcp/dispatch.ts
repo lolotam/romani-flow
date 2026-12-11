@@ -2,9 +2,10 @@ import type { Db } from '../db/connection.js';
 import type { AppConfig } from '../config.js';
 import type { WhatsAppReminders } from '../notifications/whatsapp/service.js';
 import { getWorkspaceInstance } from '../whatsapp/instance.js';
-import { getActiveLink, parseStoredScopes, resolvePrincipal } from './identity.js';
+import { assertRole, assertScope, resolvePrincipal } from './identity.js';
 import { finalizeConfirmation, type ConfirmationRow } from './confirmation.js';
 import { recordMcpAudit } from './audit.js';
+import { getBoolean } from '../repositories/settings.js';
 
 /**
  * The dispatch of a confirmed WhatsApp message.
@@ -35,6 +36,30 @@ function reject(code: string): DispatchResult {
   return { status: 'rejected', failureCode: code, providerMessageId: null };
 }
 
+export function canConfirmMessage(db: Db, row: ConfirmationRow): string | null {
+  try {
+    const principal = resolvePrincipal(db, {
+      issuer: row.issuer,
+      subject: row.subject,
+      clientId: row.client_id,
+      scopes: ['whatsapp.send.confirmation'],
+      tokenExpiresAt: null,
+    });
+    if (principal.scope.workspaceId !== row.workspace_id || principal.user.id !== row.account_id) {
+      return 'account_mismatch';
+    }
+    assertRole(principal, 'owner');
+    assertScope(principal, 'whatsapp.send.confirmation');
+    if (!getBoolean(db, principal.scope, 'whatsapp.enabled')) return 'whatsapp_disabled';
+    return null;
+  } catch (error) {
+    const code = (error as { code?: unknown }).code;
+    if (code === 'mcp_link_required') return 'link_missing';
+    if (code === 'mcp_scope_denied' || code === 'forbidden') return 'forbidden';
+    return 'account_unavailable';
+  }
+}
+
 /**
  * The recipient as it is right now.
  *
@@ -61,35 +86,8 @@ export async function dispatchConfirmation(
 ): Promise<DispatchResult> {
   const { config, db, reminders } = deps;
 
-  // The link of the identity has to exist right now.
-  const link = getActiveLink(db, {
-    issuer: row.issuer,
-    subject: row.subject,
-    clientId: row.client_id,
-  });
-  if (!link) return reject('link_missing');
-
-  const scopes = parseStoredScopes(link.scopes_json);
-  if (!scopes.includes('whatsapp.send.confirmation')) return reject('forbidden');
-
-  // The account has to be active, in the same workspace, and allowed to send.
-  let principal;
-  try {
-    principal = resolvePrincipal(db, {
-      issuer: row.issuer,
-      subject: row.subject,
-      clientId: row.client_id,
-      scopes,
-      tokenExpiresAt: null,
-    });
-  } catch {
-    return reject('link_missing');
-  }
-  if (principal.scope.workspaceId !== row.workspace_id || principal.user.id !== row.account_id) {
-    return reject('account_mismatch');
-  }
-  const role = principal.user.role === 'admin' ? 'owner' : principal.user.role;
-  if (role !== 'owner') return reject('forbidden');
+  const refusal = canConfirmMessage(db, row);
+  if (refusal) return reject(refusal);
 
   // The recipient has to be the recipient the confirmation was prepared for.
   const recipient = readLiveRecipient(db, row.workspace_id, row.recipient_id);

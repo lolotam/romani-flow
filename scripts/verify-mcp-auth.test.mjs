@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mcpApi, CLIENT_ID, OTHER_CLIENT_ID, REDIRECT_URI } from './fixtures/mcp.mjs';
 import { link, callTool, form, fieldsOf, cookieOf, CHALLENGE, VERIFIER } from './fixtures/mcp-flow.mjs';
+import { revokeOAuthClient } from '../server/mcp/clients.ts';
 
 /**
  * The authorization flow of the connector, end to end over real HTTP.
@@ -72,6 +73,20 @@ test('a redirect URI that is not registered is refused', () =>
       assert.equal(consent.status, 400, redirectUri);
       assert.match(consent.text, /not registered/i);
     }
+  }));
+
+test('registration accepts configured callbacks and preserves administrative revocation', () =>
+  mcpApi(async (f) => {
+    const register = (redirectUris) => f.request('/api/mcp/oauth/register', {
+      method: 'POST',
+      body: { client_id: CLIENT_ID, redirect_uris: redirectUris },
+    });
+
+    assert.equal((await register([])).status, 400);
+    assert.equal((await register([REDIRECT_URI])).status, 201);
+    assert.equal((await register([REDIRECT_URI])).status, 201);
+    assert.equal(revokeOAuthClient(f.db, CLIENT_ID), true);
+    assert.equal((await register([REDIRECT_URI])).status, 409);
   }));
 
 test('a client that is not allowed may not register or link', () =>
@@ -151,6 +166,13 @@ test('a token is refused without a link, and the revocation of the link takes ef
     const after = await callTool(f, token, 'list_documents', {});
     assert.ok(after.error, 'The revoked token is refused by the endpoint.');
     assert.match(String(after.error.message), /mcp_link_required/);
+
+    const replacement = await link(f);
+    assert.equal(replacement.scope, 'documents.read whatsapp.read');
+    const resumed = await callTool(f, replacement.token, 'list_documents', {});
+    assert.equal(resumed.result.isError, undefined);
+    const retired = await callTool(f, token, 'list_documents', {});
+    assert.ok(retired.error, 'Reconnecting must not restore access to a retired token.');
   }));
 
 test('the role of the linked account decides what the token may do', () =>

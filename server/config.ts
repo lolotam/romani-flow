@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { readPairingConfig, type PairingConfig } from './whatsapp/config.js';
 import { readExtractionConfig, type ExtractionConfig } from './extraction/config.js';
+import { readClientRedirectUris } from './mcp/clients.js';
 
 /**
  * Central configuration for the API server.
@@ -82,6 +83,7 @@ export interface AppConfig {
   mcpResource: string;
   /** Allowed OAuth client ids, comma-separated in env. Empty disables MCP. */
   mcpAllowedClientIds: string[];
+  mcpClientRedirectUris: ReadonlyMap<string, readonly string[]>;
   /** Public base URL of this Romani deployment, used for metadata and upload handoff links. */
   publicBaseUrl: string;
   /** Secret used to sign MCP browser-handoff and confirmation state. Falls back to JWT secret. */
@@ -259,6 +261,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mcpIssuer: readString(env, 'ROMANI_MCP_ISSUER', ''),
     mcpResource: readString(env, 'ROMANI_MCP_RESOURCE', ''),
     mcpAllowedClientIds: readList(env, 'ROMANI_MCP_ALLOWED_CLIENT_IDS', []),
+    mcpClientRedirectUris: readClientRedirectUris(readString(env, 'ROMANI_MCP_CLIENT_REDIRECT_URIS', '')),
     publicBaseUrl: readString(env, 'ROMANI_PUBLIC_BASE_URL', ''),
     mcpActionSecret: readString(env, 'ROMANI_MCP_ACTION_SECRET', readString(env, 'JWT_SECRET', '')),
     mcpAuthMode: readMcpAuthMode(env),
@@ -357,6 +360,12 @@ export function validateConfig(config: AppConfig): void {
       }
     }
     if (config.mcpAuthMode === 'local') {
+      if (
+        config.mcpClientRedirectUris.size !== config.mcpAllowedClientIds.length ||
+        !config.mcpAllowedClientIds.every((id) => config.mcpClientRedirectUris.has(id))
+      ) {
+        problems.push('ROMANI_MCP_CLIENT_REDIRECT_URIS must map every allowed client ID to exact redirect URIs in local mode.');
+      }
       // The issuer identifies the authorization server. When Romani owns it, the
       // issuer is this deployment's own address and nothing else may claim it.
       const expectedIssuer = config.publicBaseUrl ? `${config.publicBaseUrl.replace(/\/$/, '')}/api/mcp/oauth` : '';
@@ -376,6 +385,7 @@ export function validateConfig(config: AppConfig): void {
       }
     }
     if (config.mcpAuthMode === 'external') {
+      problems.push('ROMANI_MCP_AUTH_MODE external is unavailable until authenticated account linking is supported.');
       if (!config.mcpJwksUri) {
         problems.push('ROMANI_MCP_JWKS_URI is required when ROMANI_MCP_AUTH_MODE is "external".');
       }

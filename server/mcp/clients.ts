@@ -54,6 +54,29 @@ function isLoopback(hostname: string): boolean {
   return hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]' || hostname === 'localhost';
 }
 
+export function readClientRedirectUris(value: string): ReadonlyMap<string, readonly string[]> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return new Map();
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return new Map();
+
+  const clients = new Map<string, readonly string[]>();
+  for (const [clientId, redirects] of Object.entries(parsed)) {
+    if (
+      !clientId || clientId.trim() !== clientId ||
+      !Array.isArray(redirects) || redirects.length === 0 ||
+      !redirects.every((uri) => typeof uri === 'string' && validateRedirectUri(uri) === uri)
+    ) {
+      return new Map();
+    }
+    clients.set(clientId, [...new Set<string>(redirects)]);
+  }
+  return clients;
+}
+
 function parseRedirectUris(value: string): string[] {
   try {
     const parsed = JSON.parse(value);
@@ -80,28 +103,18 @@ export function getOAuthClient(db: Db, clientId: string): McpOAuthClient | null 
 }
 
 /**
- * Registers a client, or replaces the registration of a known client.
- *
- * The registered redirect URIs are replaced as a whole, so a client that
- * registered two URIs and registers one again loses the other.
+ * Registers a client once. Repeated registration leaves the existing row intact.
  */
 export function registerOAuthClient(
   db: Db,
   input: { clientId: string; clientName: string | null; redirectUris: string[] },
 ): McpOAuthClient {
   const now = new Date().toISOString();
-  const existing = getOAuthClient(db, input.clientId);
   const payload = JSON.stringify(input.redirectUris);
-  if (existing) {
-    db.prepare(
-      `UPDATE mcp_oauth_clients SET client_name = ?, redirect_uris_json = ?, updated_at = ?, revoked_at = NULL WHERE client_id = ?`,
-    ).run(input.clientName, payload, now, input.clientId);
-  } else {
-    db.prepare(
-      `INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris_json, created_at, updated_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, NULL)`,
-    ).run(input.clientId, input.clientName, payload, now, now);
-  }
+  db.prepare(
+    `INSERT INTO mcp_oauth_clients (client_id, client_name, redirect_uris_json, created_at, updated_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, NULL) ON CONFLICT(client_id) DO NOTHING`,
+  ).run(input.clientId, input.clientName, payload, now, now);
   const client = getOAuthClient(db, input.clientId);
   if (!client) throw new Error('client_registration_failed');
   return client;

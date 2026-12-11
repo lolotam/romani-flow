@@ -63,7 +63,7 @@ export function registerSettingsTools(
 ): void {
   const { db, reminders } = deps;
 
-  defineTool(server, 
+  defineTool(server,
     'get_reminder_settings',
     'Read the reminder settings of the workspace.',
     z.object({}).strict(),
@@ -75,7 +75,7 @@ export function registerSettingsTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'update_reminder_settings',
     'Update the reminder settings of the workspace.',
     settingsSchema,
@@ -105,14 +105,16 @@ export function registerSettingsTools(
 
         const instance = getWorkspaceInstance(db, p.scope.workspaceId, reminders.instance);
         const tenantReminders = reminders.forWorkspace(p.scope, instance);
-        await tenantReminders.saveSettings(p.scope, accepted);
+        await tenantReminders.saveSettings(p.scope, accepted, () => {
+          authorize(currentPrincipal(db, p), 'settings.write', 'owner');
+        });
 
         audit(deps, p, 'update_reminder_settings', 'ok', { keys: Object.keys(accepted) });
         return ok({ settings: readableSettings(readAllSettings(db, p.scope)) });
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'get_email_settings',
     'Read the email settings of the workspace.',
     z.object({}).strict(),
@@ -134,7 +136,7 @@ export function registerSettingsTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'update_email_settings',
     'Update the email settings of the workspace.',
     z
@@ -171,7 +173,9 @@ export function registerSettingsTools(
         }
 
         const instance = getWorkspaceInstance(db, p.scope.workspaceId, reminders.instance);
-        await reminders.forWorkspace(p.scope, instance).saveSettings(p.scope, accepted);
+        await reminders.forWorkspace(p.scope, instance).saveSettings(p.scope, accepted, () => {
+          authorize(currentPrincipal(db, p), 'settings.write', 'owner');
+        });
 
         audit(deps, p, 'update_email_settings', 'ok', { keys: Object.keys(accepted) });
         const settings = readAllSettings(db, p.scope);
@@ -188,7 +192,7 @@ export function registerSettingsTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'add_email_recipient',
     'Add an address to the recipients of the reminders.',
     z.object({ email: z.string().trim().email() }).strict(),
@@ -204,6 +208,7 @@ export function registerSettingsTools(
         // The list is read and written under the coordinator, so a recipient
         // that was added in the meantime is not lost.
         await tenantReminders.mutate(() => {
+          authorize(currentPrincipal(db, p), 'settings.write', 'owner');
           const list = getStringList(db, p.scope, 'email.recipients');
           if (!list.some((entry) => entry.toLowerCase() === value)) list.push(value);
           setSettings(db, p.scope, { 'email.recipients': list });

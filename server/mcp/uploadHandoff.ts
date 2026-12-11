@@ -91,12 +91,13 @@ export function markUploadHandoffUploaded(
   handoffId: string,
   input: { uploadId: string; sizeBytes: number; mimeType: string },
 ): boolean {
+  const now = new Date().toISOString();
   const result = db
     .prepare(
       `UPDATE mcp_upload_handoffs SET status = 'uploaded', upload_id = ?, size_bytes = ?, mime_type = ?, used_at = ?
-       WHERE id = ? AND status = 'pending'`,
+       WHERE id = ? AND status = 'pending' AND expires_at > ?`,
     )
-    .run(input.uploadId, input.sizeBytes, input.mimeType, new Date().toISOString(), handoffId);
+    .run(input.uploadId, input.sizeBytes, input.mimeType, now, handoffId, now);
   return Number(result.changes) === 1;
 }
 
@@ -111,14 +112,16 @@ export function claimUploadHandoff(
   db: Db,
   principal: McpPrincipal,
   handoffId: string,
-): UploadHandoffRow {
+): UploadHandoffRow & { upload_id: string } {
   const now = new Date().toISOString();
   const result = db
     .prepare(
       `UPDATE mcp_upload_handoffs SET status = 'claimed', claimed_at = ?
-       WHERE id = ? AND workspace_id = ? AND account_id = ? AND status = 'uploaded'`,
+       WHERE id = ? AND workspace_id = ? AND account_id = ? AND issuer = ? AND subject = ?
+         AND client_id = ? AND status = 'uploaded' AND expires_at > ?`,
     )
-    .run(now, handoffId, principal.scope.workspaceId, principal.user.id);
+    .run(now, handoffId, principal.scope.workspaceId, principal.user.id, principal.identity.issuer,
+      principal.identity.subject, principal.identity.clientId, now);
 
   if (Number(result.changes) !== 1) {
     const row = db
@@ -150,7 +153,7 @@ export function claimUploadHandoff(
       status: 409,
     });
   }
-  return row;
+  return { ...row, upload_id: row.upload_id };
 }
 
 /**
@@ -168,8 +171,11 @@ export function releaseUploadHandoff(db: Db, principal: McpPrincipal, handoffId:
 
 /** Marks a claimed handoff as consumed. */
 export function completeUploadHandoff(db: Db, principal: McpPrincipal, handoffId: string): void {
-  db.prepare(
+  const completed = db.prepare(
     `UPDATE mcp_upload_handoffs SET status = 'consumed', used_at = ?
      WHERE id = ? AND workspace_id = ? AND account_id = ? AND status = 'claimed'`,
   ).run(new Date().toISOString(), handoffId, principal.scope.workspaceId, principal.user.id);
+  if (Number(completed.changes) !== 1) {
+    throw Object.assign(new Error('Upload handoff is no longer claimed.'), { status: 409, code: 'upload_handoff_used' });
+  }
 }

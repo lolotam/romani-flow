@@ -12,24 +12,21 @@ before it is sent.
 Every variable below is required; a partial configuration stays disabled and fails closed.
 
 - `ROMANI_MCP_ENABLED=true`
-- `ROMANI_MCP_AUTH_MODE=local` or `external` — **never inferred**. `local` makes Romani its
-  own authorization server, `external` means an external issuer mints the tokens and Romani
-  only verifies them.
-- `ROMANI_MCP_ISSUER=https://app.example/api/mcp/oauth` — in `local` mode this has to be the
-  address of this deployment; in `external` mode it is the issuer of the external server.
+- `ROMANI_MCP_AUTH_MODE=local` — Romani is the authorization server for v1.
+- `ROMANI_MCP_ISSUER=https://app.example/api/mcp/oauth` — use this deployment's own OAuth address.
 - `ROMANI_MCP_RESOURCE=https://app.example/api/mcp` — the protected resource, also the
   audience of the access token.
 - `ROMANI_MCP_ALLOWED_CLIENT_IDS=chatgpt,claude`
+- `ROMANI_MCP_CLIENT_REDIRECT_URIS` — required in local mode. A JSON object mapping each allowed client ID to its exact callback URLs. Use the callback URLs supplied by each approved integration. Registration retries must match the configured URLs and leave existing registrations and revocations intact.
 - `ROMANI_PUBLIC_BASE_URL=https://app.example`
 - `ROMANI_MCP_ACTION_SECRET=<random 32+ bytes>`
-- `ROMANI_MCP_JWKS_URI=…` — required in `external` mode, refused in `local` mode.
 
 ## The authorization server
 
 In `local` mode Romani owns the authorization server:
 
-- `POST /api/mcp/oauth/register` — dynamic client registration. The client id has to be
-  allowed, and the redirect URIs are stored exactly as they are sent.
+- `POST /api/mcp/oauth/register` — registers an allowed client with its configured
+  redirect URIs. A repeated request preserves the existing registration.
 - `GET /api/mcp/oauth/authorize` — the consent page. It needs a Romani session, and the
   redirect URI has to be **registered for that client**; the comparison is exact.
 - `POST /api/mcp/oauth/authorize/confirm` — the approval. It needs the session of the
@@ -41,9 +38,8 @@ In `local` mode Romani owns the authorization server:
   process, so a restart invalidates the tokens that were issued before it.
 - `GET /api/mcp/oauth/.well-known/oauth-authorization-server` — the metadata of the server.
 
-In `external` mode none of these routes exist. Romani publishes only the protected-resource
-metadata, which names the external issuer, and it verifies the tokens against the
-configured JWKS.
+External issuer mode stays disabled until it has an authenticated account-linking flow.
+A new authorization replaces the previous grant for the same account and client.
 
 ## The tools
 
@@ -75,30 +71,33 @@ changes the workspace of an account, so it is performed:
 - with a file whose content matches the prepared type, whose bytes are complete and whose
   size is not larger than the prepared one.
 
-The reference of the file is claimed atomically and scoped to the workspace and the
-account, so a document is created from it exactly once. A creation that fails gives the
-reference back for a corrected attempt.
+The connector rechecks upload authority before reading the file and under the storage
+lock. It claims the file reference atomically while the handoff is unexpired, within
+the same workspace, account and grant. A failed creation gives the reference back for
+a corrected attempt within that window.
 
 ## The WhatsApp confirmation
 
 `prepare_whatsapp_message` sends nothing. It stores the confirmation and returns the link
 of the browser page. The message is only sent when the account confirms it there, and
 everything that decides the send is checked again at that moment: the link, the account,
-the role, the scope and the recipient (it has to exist, to be enabled and to carry the
-number the confirmation was prepared for).
+the role, the scope, the workspace sending switch and the recipient. The recipient
+must still be enabled and have the same number.
 
 The approval is claimed atomically before the provider is called, so the message is sent at
 most once — also when two confirmations race. An approval that was interrupted by a restart
 stays consumed and is reported as `unknown`; it is never sent again. A provider result that
-is not a clear acceptance is recorded as `unknown` and never retried automatically.
+is not a clear acceptance or rejection is recorded as `unknown` and never retried
+automatically. Disabling WhatsApp or erasing the workspace's business data cancels
+pending confirmations. The server clears expired message text during its periodic
+cleanup, even when nobody reopens the confirmation page.
 
 ## Safety boundaries
 
 - No arbitrary URL fetch. Files move only through the Romani upload handoff.
 - No native ChatGPT handoff/transfer path.
-- Access tokens are verified (issuer, audience, allowlisted client id, supported scopes).
-  The external identity is mapped to a Romani account link; the account and the workspace
-  have to be active.
+- Access tokens require a valid signature, issuer, audience and expiry. A token's
+  scopes are limited by the active grant, the account role and the tool allowlist.
 - Mutation tools re-check the live scope, role, workspace and link at execution time.
 - The operator can revoke the links of the account at `POST /api/mcp/links/revoke`; the
   revocation takes effect at once.

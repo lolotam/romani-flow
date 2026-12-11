@@ -190,6 +190,22 @@ export function recoverInterruptedConfirmations(db: Db): number {
   return Number(result.changes);
 }
 
+export function cancelPendingConfirmations(db: Db, workspaceId: string): void {
+  db.prepare(
+    `UPDATE mcp_whatsapp_confirmations SET status='cancelled', completed_at=?, message_text=''
+     WHERE workspace_id=? AND status='pending'`,
+  ).run(new Date().toISOString(), workspaceId);
+}
+
+/** Retire expired payloads in bounded batches even when nobody reopens the page. */
+export function expirePendingConfirmations(db: Db, now = new Date()): void {
+  const cutoff = now.toISOString();
+  db.prepare(
+    `UPDATE mcp_whatsapp_confirmations SET status='expired', completed_at=?, message_text=''
+     WHERE id IN (SELECT id FROM mcp_whatsapp_confirmations WHERE status='pending' AND expires_at<=? LIMIT 200)`,
+  ).run(cutoff, cutoff);
+}
+
 export function finalizeConfirmation(
   db: Db,
   id: string,

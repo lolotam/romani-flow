@@ -7,6 +7,7 @@ export interface McpRuntimeConfig {
   issuer: string;
   resource: string;
   allowedClientIds: string[];
+  clientRedirectUris: AppConfig['mcpClientRedirectUris'];
   publicBaseUrl: string;
   jwksUri: string;
   authorizationEndpoint: string;
@@ -41,11 +42,12 @@ export function getMcpRuntimeConfig(config: AppConfig): McpRuntimeConfig {
   const oauthBase = `${publicBaseUrl}${MCP_OAUTH_PATH}`;
 
   return {
-    enabled: config.mcpEnabled,
+    enabled: config.mcpEnabled && local,
     mode: config.mcpAuthMode,
     issuer,
     resource,
     allowedClientIds: [...config.mcpAllowedClientIds],
+    clientRedirectUris: config.mcpClientRedirectUris,
     publicBaseUrl,
     // Only a local authorization server publishes its own keys. An external
     // issuer is verified against the JWKS the operator configured.

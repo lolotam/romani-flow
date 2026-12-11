@@ -6,9 +6,10 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { readSession, sessionToken } from '../middleware/auth.js';
 import { MCP_CSRF_COOKIE, isSameOrigin, issueCsrfToken, verifyCsrfToken } from './csrf.js';
 import { claimConfirmation, expireIfNeeded, getConfirmationByToken } from './confirmation.js';
-import { dispatchAndFinalize } from './dispatch.js';
+import { canConfirmMessage, dispatchAndFinalize } from './dispatch.js';
 import { errorPage, escapeHtml, page } from './html.js';
 import type { McpDeps } from './types.js';
+import { getWorkspaceInstance } from '../whatsapp/instance.js';
 
 /**
  * The browser page that confirms a WhatsApp message.
@@ -58,6 +59,10 @@ export function createMcpConfirmationRouter(config: AppConfig, db: Db, deps: Mcp
           `<h1>WhatsApp confirmation</h1><p>Status: <strong>${escapeHtml(current.status)}</strong></p>`,
         ),
       );
+      return;
+    }
+    if (canConfirmMessage(db, current)) {
+      res.status(403).type('html').send(errorPage('Not allowed', 'This confirmation is no longer available.'));
       return;
     }
 
@@ -133,12 +138,20 @@ export function createMcpConfirmationRouter(config: AppConfig, db: Db, deps: Mcp
 
       // The approval is claimed before the provider is called, so the message
       // is sent at most once.
-      const claimed = claimConfirmation(db, row.id);
+      const scope = { workspaceId: row.workspace_id, accountId: row.account_id };
+      const instance = getWorkspaceInstance(db, scope.workspaceId, config.whatsapp.instance);
+      const runtime = deps.reminders.forWorkspace(scope, instance);
+      const outcome = await runtime.coordinator.runExclusive(async () => {
+        const claimed = claimConfirmation(db, row.id);
+        if (!claimed?.claimed) return { claimed, result: null };
+        return { claimed, result: await dispatchAndFinalize(deps, claimed.row) };
+      });
+      const { claimed, result } = outcome;
       if (!claimed) {
         res.status(404).type('html').send(errorPage('Confirmation not found', 'This confirmation is not known.'));
         return;
       }
-      if (!claimed.claimed) {
+      if (!result) {
         res.type('html').send(
           page(
             'WhatsApp confirmation',
@@ -148,7 +161,6 @@ export function createMcpConfirmationRouter(config: AppConfig, db: Db, deps: Mcp
         return;
       }
 
-      const result = await dispatchAndFinalize(deps, claimed.row);
       if (result.status === 'accepted') {
         res.type('html').send(page('WhatsApp confirmation', '<h1>Message sent</h1><p>The WhatsApp message was sent.</p>'));
         return;

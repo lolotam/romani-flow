@@ -45,6 +45,8 @@ CREATE TABLE IF NOT EXISTS mcp_whatsapp_confirmations (
 
 CREATE INDEX IF NOT EXISTS idx_mcp_whatsapp_confirmations_lookup
   ON mcp_whatsapp_confirmations(workspace_id, account_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_mcp_whatsapp_confirmations_pending_expiry
+  ON mcp_whatsapp_confirmations(expires_at) WHERE status = 'pending';
 
 -- Registered OAuth clients of Romani's own authorization server.
 -- The registered redirect URIs are the only ones the authorization endpoint
@@ -100,6 +102,8 @@ CREATE TABLE IF NOT EXISTS mcp_link_states (
   account_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
   code_challenge TEXT NOT NULL,
   nonce TEXT NOT NULL,
+  scopes_json TEXT NOT NULL,
+  session_hash TEXT NOT NULL,
   issuer TEXT NOT NULL,
   client_id TEXT NOT NULL,
   redirect_uri TEXT NOT NULL,

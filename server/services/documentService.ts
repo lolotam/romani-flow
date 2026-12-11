@@ -48,7 +48,12 @@ export interface StorageFields {
 const STORAGE_COLUMNS = ['file_path', 'file_name', 'file_size', 'mime_type'] as const;
 
 export interface UploadOwner { userId: string; scope: string }
-interface DocumentWriteHooks { completed?: (row: Row) => void; uploadOwner?: UploadOwner }
+interface DocumentWriteHooks {
+  beforeWrite?: () => void;
+  claimUpload?: () => string;
+  completed?: (row: Row) => void;
+  uploadOwner?: UploadOwner;
+}
 
 export type NotificationHooks = {
   coordinator: NotificationCoordinator;
@@ -99,6 +104,7 @@ export class DocumentService {
           this.db.prepare('INSERT INTO upload_cleanup_queue(file_path,created_at,workspace_id) VALUES(?,?,?)').run(path, new Date().toISOString(), scope.workspaceId);
           paths.push(path);
         });
+        guard?.();
         const upload = this.registerUpload(scope, { fileName: stored.fileName, filePath: stored.relativePath, fileSize: stored.size, mimeType: stored.mimeType });
         if (owner) this.db.prepare('UPDATE pending_uploads SET draft_user_id=?,draft_scope=? WHERE id=? AND workspace_id=?').run(owner.userId, owner.scope, upload.uploadId, scope.workspaceId);
         uploads.push(upload);
@@ -259,8 +265,9 @@ export class DocumentService {
   }
 
   private createDocumentLocked(scope: Scope, payload: Row, status: (expiry: string | null) => string, hooks?: DocumentWriteHooks): Row {
+    hooks?.beforeWrite?.();
     const fields: Row = { ...payload };
-    const uploadId = typeof fields.upload_id === 'string' ? fields.upload_id : null;
+    const requestedUploadId = typeof fields.upload_id === 'string' ? fields.upload_id : null;
     delete fields.upload_id;
     // The client never names a stored file.
     for (const column of STORAGE_COLUMNS) delete fields[column];
@@ -268,6 +275,7 @@ export class DocumentService {
     this.db.exec('BEGIN');
     try {
       resolveDocumentEntity(this.db, scope, fields);
+      const uploadId = hooks?.claimUpload?.() ?? requestedUploadId;
       const storageFields: StorageFields | null = uploadId ? this.requireUpload(scope, uploadId, hooks?.uploadOwner) : null;
       const expiry = typeof fields.expiry_date === 'string' ? fields.expiry_date : null;
 

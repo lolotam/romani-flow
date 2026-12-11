@@ -101,6 +101,10 @@ export async function mcpApi(run, options = {}) {
       ROMANI_MCP_ISSUER: `${base}/api/mcp/oauth`,
       ROMANI_MCP_RESOURCE: `${base}/api/mcp`,
       ROMANI_MCP_ALLOWED_CLIENT_IDS: `${CLIENT_ID},${OTHER_CLIENT_ID}`,
+      ROMANI_MCP_CLIENT_REDIRECT_URIS: JSON.stringify({
+        [CLIENT_ID]: [REDIRECT_URI],
+        [OTHER_CLIENT_ID]: [REDIRECT_URI],
+      }),
       ROMANI_PUBLIC_BASE_URL: base,
       ROMANI_MCP_ACTION_SECRET: randomBytes(32).toString('hex'),
       ...options.env,

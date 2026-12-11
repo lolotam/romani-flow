@@ -166,6 +166,27 @@ test('the upload needs the proof of the page and refuses a file that does not ma
     assert.match(oversized.text, /larger than the prepared size/i);
   }));
 
+test('a prepared browser upload is refused after the account loses editor access', () =>
+  mcpApi(async (f) => {
+    const { token } = await link(f, { scope: 'documents.read documents.write' });
+    const handoff = await prepare(f, token);
+    const { fields, cookie } = await openUpload(f, handoff.uploadUrl);
+    f.db.prepare("UPDATE admin_users SET role='viewer' WHERE id=?").run('admin');
+    const upload = multipart({ csrf_token: fields.csrf_token }, {
+      name: 'synthetic.pdf',
+      type: 'application/pdf',
+      buffer: COMPLETE_PDF,
+    });
+    const response = await f.request(pathOf(handoff.uploadUrl), {
+      method: 'POST', raw: true, body: upload.body,
+      headers: { 'content-type': upload.contentType },
+      cookies: { romani_mcp_csrf: cookie },
+      user: 'admin',
+    });
+    assert.equal(response.status, 403);
+    assert.equal(f.db.prepare('SELECT COUNT(*) AS total FROM pending_uploads').get().total, 0);
+  }));
+
 test('the uploaded file becomes a document and its reference is used once', () =>
   mcpApi(async (f) => {
     const { token } = await link(f, { scope: 'documents.read documents.write' });

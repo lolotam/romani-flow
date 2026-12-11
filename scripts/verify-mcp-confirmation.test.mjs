@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mcpApi } from './fixtures/mcp.mjs';
 import { link, callTool, payloadOf, form, fieldsOf, cookieOf } from './fixtures/mcp-flow.mjs';
+import { setSetting } from '../server/repositories/settings.ts';
+import { expirePendingConfirmations } from '../server/mcp/confirmation.ts';
 
 /**
  * The WhatsApp confirmation of the connector.
@@ -17,6 +19,7 @@ const PHONE = '+99900000002';
 
 /** Adds a recipient of the workspace. */
 function addRecipient(f, { id = 'recipient-1', enabled = 1, phone = PHONE } = {}) {
+  setSetting(f.db, { workspaceId: 'ws_legacy' }, 'whatsapp.enabled', true);
   f.db
     .prepare(
       'INSERT INTO whatsapp_recipients(id,workspace_id,label,phone,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
@@ -78,11 +81,45 @@ test('preparing a message sends nothing', () =>
     assert.equal(row.message_text, 'Synthetic message');
   }));
 
+test('workspace erase cancels a prepared message even after sending is enabled again', () =>
+  mcpApi(async (f) => {
+    addRecipient(f);
+    const { token } = await link(f, { user: 'owner', scope: SCOPE });
+    const confirmation = await prepare(f, token);
+    const proof = await openConfirmation(f, confirmation);
+    const erased = await f.request('/api/backup/erase', { method: 'POST', user: 'owner' });
+    assert.equal(erased.status, 200);
+    const disabled = await callTool(f, token, 'prepare_whatsapp_message', {
+      recipient_id: 'recipient-1', text: 'Synthetic follow-up',
+    });
+    assert.equal(payloadOf(disabled.result).error.code, 'whatsapp_disabled');
+    setSetting(f.db, { workspaceId: 'ws_legacy' }, 'whatsapp.enabled', true);
+    const response = await confirm(f, confirmation, { proof });
+    assert.match(response.text, /cancelled/);
+    assert.equal(f.calls.length, 0);
+    const row = f.db.prepare('SELECT message_text FROM mcp_whatsapp_confirmations WHERE id=?').get(confirmation.confirmationId);
+    assert.equal(row.message_text, '');
+  }));
+
+test('the expiry sweep erases a pending message without an incoming request', () =>
+  mcpApi(async (f) => {
+    addRecipient(f);
+    const { token } = await link(f, { user: 'owner', scope: SCOPE });
+    const confirmation = await prepare(f, token);
+    expirePendingConfirmations(f.db, new Date(Date.parse(confirmation.expiresAt) + 1));
+    const row = f.db.prepare('SELECT status, message_text FROM mcp_whatsapp_confirmations WHERE id=?').get(confirmation.confirmationId);
+    assert.deepEqual({ ...row }, { status: 'expired', message_text: '' });
+    assert.equal(f.calls.length, 0);
+  }));
+
 test('the confirmation page needs the session of the account that prepared it', () =>
   mcpApi(async (f) => {
     addRecipient(f);
     const { token } = await link(f, { user: 'owner', scope: SCOPE });
     const confirmation = await prepare(f, token);
+    const ownedPage = await f.request(confirmation.path, { user: 'owner' });
+    assert.equal(ownedPage.headers.get('cache-control'), 'no-store');
+    assert.equal(ownedPage.headers.get('referrer-policy'), 'same-origin');
 
     const anonymous = await f.request(confirmation.path, { user: null });
     assert.equal(anonymous.status, 401);
@@ -179,9 +216,13 @@ test('a demoted account refuses the message at the moment of the send', () =>
     addRecipient(f);
     const { token } = await link(f, { user: 'owner', scope: SCOPE });
     const confirmation = await prepare(f, token);
+    const proof = await openConfirmation(f, confirmation);
 
     f.db.prepare('UPDATE admin_users SET role = ? WHERE id = ?').run('viewer', 'owner');
-    const confirmed = await confirm(f, confirmation);
+    const oldPage = await f.request(confirmation.path, { user: 'owner' });
+    assert.equal(oldPage.status, 403);
+    assert.doesNotMatch(oldPage.text, /Synthetic message/);
+    const confirmed = await confirm(f, confirmation, { proof });
     assert.equal(confirmed.status, 409);
     assert.match(confirmed.text, /forbidden/);
     assert.equal(f.calls.length, 0);
@@ -192,12 +233,13 @@ test('a revoked link refuses the message at the moment of the send', () =>
     addRecipient(f);
     const { token } = await link(f, { user: 'owner', scope: SCOPE });
     const confirmation = await prepare(f, token);
+    const proof = await openConfirmation(f, confirmation);
 
     f.db.prepare('UPDATE mcp_identity_links SET revoked_at = ? WHERE client_id = ?').run(
       new Date().toISOString(),
       'chatgpt',
     );
-    const confirmed = await confirm(f, confirmation);
+    const confirmed = await confirm(f, confirmation, { proof });
     assert.equal(confirmed.status, 409);
     assert.equal(f.calls.length, 0);
   }));

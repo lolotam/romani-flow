@@ -8,6 +8,7 @@ import { PLATFORM, setSetting } from '../repositories/settings.js';
 import type { DocumentService } from '../services/documentService.js';
 import type { WhatsAppReminders } from '../notifications/whatsapp/service.js';
 import { getWorkspaceInstance } from '../whatsapp/instance.js';
+import { cancelPendingConfirmations } from '../mcp/confirmation.js';
 
 /**
  * Backup and erase.
@@ -119,6 +120,7 @@ export function createBackupRouter(db: Db, documents: DocumentService, reminders
           db.prepare('DELETE FROM expiry_notifications WHERE workspace_id = ?').run(ws);
           // Audit/recipient configuration survive business erase; sending requires deliberate re-enable.
           setSetting(db, scope, 'whatsapp.enabled', false);
+          cancelPendingConfirmations(db, ws);
           setSetting(db, scope, 'whatsapp.last_enqueue_date', '');
           db.prepare("UPDATE whatsapp_jobs SET state='cancelled',error_code='no_longer_eligible',updated_at=? WHERE workspace_id=? AND instance=? AND state IN ('pending','retryable_failed','permanent_failed')")
             .run(new Date().toISOString(), ws, workspaceRuntime.auditInstance);

@@ -11,6 +11,7 @@ import { createLocalIssuer, type McpLocalIssuer } from './localIssuer.js';
 import { createMcpOAuthRouter } from './oauthRouter.js';
 import { createMcpConfirmationRouter } from './confirmRoutes.js';
 import { recoverInterruptedConfirmations } from './confirmation.js';
+import { atomic } from '../notifications/whatsapp/repository.js';
 import { MCP_CSRF_COOKIE, isSameOrigin, issueCsrfToken, verifyCsrfToken } from './csrf.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { McpDeps } from './types.js';
@@ -89,11 +90,14 @@ export function createMcpRouter(deps: McpDeps): Router {
       }
 
       const clientId = typeof body.client_id === 'string' && body.client_id ? body.client_id : null;
-      const revoked = revokeLinks(
-        db,
-        { workspaceId: account.workspace_id, accountId: account.id },
-        { clientId },
-      );
+      const revoked = atomic(db, () => {
+        const scope = { workspaceId: account.workspace_id, accountId: account.id };
+        db.prepare(`DELETE FROM mcp_link_states WHERE workspace_id = ? AND account_id = ? AND (? IS NULL OR client_id = ?)`)
+          .run(scope.workspaceId, scope.accountId, clientId, clientId);
+        db.prepare(`DELETE FROM mcp_auth_codes WHERE workspace_id = ? AND account_id = ? AND (? IS NULL OR client_id = ?)`)
+          .run(scope.workspaceId, scope.accountId, clientId, clientId);
+        return revokeLinks(db, scope, { clientId });
+      });
       res.json({ data: { revoked }, error: null });
     }),
   );

@@ -8,7 +8,6 @@ import {
   claimUploadHandoff,
   completeUploadHandoff,
   createUploadHandoff,
-  releaseUploadHandoff,
 } from './uploadHandoff.js';
 import { audit, authorize, currentPrincipal, defineTool, ok, run } from './tools.js';
 import type { McpDeps, McpPrincipal } from './types.js';
@@ -44,7 +43,7 @@ export function registerDocumentTools(
 ): void {
   const { db, config, documents } = deps;
 
-  defineTool(server, 
+  defineTool(server,
     'list_documents',
     'List the documents of the workspace.',
     z.object({
@@ -65,7 +64,7 @@ export function registerDocumentTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'get_document_fields',
     'Return the fields of a document and the catalog they are taken from.',
     z.object({}).strict(),
@@ -87,7 +86,7 @@ export function registerDocumentTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'create_category',
     'Create a category of documents.',
     z.object({
@@ -104,7 +103,7 @@ export function registerDocumentTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'prepare_document_upload',
     'Prepare the upload of one file and return the link of the browser upload.',
     z.object({
@@ -128,7 +127,7 @@ export function registerDocumentTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'create_document',
     'Create a document from the file of a prepared upload.',
     z.object({
@@ -178,11 +177,6 @@ export function registerDocumentTools(
           documentNumber = parsed.data;
         }
 
-        // The reference of the file is claimed before the document is written.
-        // The claim is scoped to this workspace and this account, and only one
-        // caller can hold it.
-        const handoff = claimUploadHandoff(db, p, args.upload_handoff_id);
-
         const payload: Row = {
           company_id: args.beneficiary_type === 'company' ? args.company_id : null,
           employee_id: args.beneficiary_type === 'employee' ? args.employee_id : null,
@@ -193,7 +187,6 @@ export function registerDocumentTools(
           issue_date: args.issue_date ?? null,
           expiry_date: args.expiry_date ?? null,
           notes: args.notes ?? null,
-          upload_id: handoff.upload_id,
         };
         if (args.entity_name) payload.entity_name = args.entity_name;
 
@@ -201,22 +194,20 @@ export function registerDocumentTools(
         const statusFor = (expiry: string | null) => documentStatus(expiry, warningDays);
         if (payload.expiry_date) payload.expiry_date = normalizeDate(payload.expiry_date);
 
-        try {
-          const created = await documents.createDocument(p.scope, payload, statusFor, {
-            uploadOwner: { userId: p.user.id, scope: `mcp:${args.upload_handoff_id}` },
-          });
-          completeUploadHandoff(db, p, args.upload_handoff_id);
-          audit(deps, p, 'create_document', 'created', {
-            document_id: created?.id ?? null,
-            upload_handoff_id: args.upload_handoff_id,
-          });
-          return ok({ item: created });
-        } catch (error) {
-          // The document was not written, so the reference goes back to the
-          // state it was in and a corrected attempt can use it again.
-          releaseUploadHandoff(db, p, args.upload_handoff_id);
-          throw error;
-        }
+        const created = await documents.createDocument(p.scope, payload, statusFor, {
+          uploadOwner: { userId: p.user.id, scope: `mcp:${args.upload_handoff_id}` },
+          beforeWrite: () => authorize(currentPrincipal(db, p), 'documents.write', 'editor'),
+          // The handoff, pending upload and document change commit together.
+          claimUpload: () => claimUploadHandoff(db, p, args.upload_handoff_id).upload_id,
+          completed: (row) => {
+            completeUploadHandoff(db, p, args.upload_handoff_id);
+            audit(deps, p, 'create_document', 'created', {
+              document_id: row.id,
+              upload_handoff_id: args.upload_handoff_id,
+            });
+          },
+        });
+        return ok({ item: created });
       }),
   );
 }

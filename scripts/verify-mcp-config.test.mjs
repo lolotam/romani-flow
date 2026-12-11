@@ -13,6 +13,7 @@ const local = {
   ROMANI_MCP_ISSUER: 'https://app.example/api/mcp/oauth',
   ROMANI_MCP_RESOURCE: 'https://app.example/api/mcp',
   ROMANI_MCP_ALLOWED_CLIENT_IDS: 'chatgpt,claude',
+  ROMANI_MCP_CLIENT_REDIRECT_URIS: '{"chatgpt":["https://example.test/chatgpt"],"claude":["https://example.test/claude"]}',
   ROMANI_PUBLIC_BASE_URL: 'https://app.example',
   ROMANI_MCP_ACTION_SECRET: randomBytes(32).toString('hex'),
 };
@@ -66,7 +67,7 @@ test('the local mode owns its keys and refuses a foreign one', () => {
   assert.throws(() => validateConfig(config), /ROMANI_MCP_JWKS_URI must not be set/);
 });
 
-test('the external mode needs the keys of the external issuer', () => {
+test('external mode cannot be enabled without an authenticated linking flow', () => {
   const config = loadConfig({
     ...local,
     ROMANI_MCP_AUTH_MODE: 'external',
@@ -82,7 +83,8 @@ test('the external mode needs the keys of the external issuer', () => {
     ROMANI_MCP_RESOURCE: 'https://app.example/api/mcp',
     ROMANI_MCP_JWKS_URI: 'https://issuer.example/.well-known/jwks.json',
   });
-  assert.doesNotThrow(() => validateConfig(withKeys));
+  assert.throws(() => validateConfig(withKeys), /external is unavailable/);
+  assert.equal(getMcpRuntimeConfig(withKeys).enabled, false);
 });
 
 test('the runtime config names the endpoints of the mode', () => {

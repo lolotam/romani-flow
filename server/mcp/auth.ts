@@ -25,6 +25,7 @@ export function createVerifier(config: AppConfig, options?: { jwks?: JwksResolve
   // authorization server signs with the key of this process.
   const resolver =
     options?.jwks ?? (runtime.mode === 'external' ? createRemoteJWKSet(new URL(runtime.jwksUri)) : null);
+  const claims = { issuer: runtime.issuer, audience: runtime.resource, requiredClaims: ['exp'] };
 
   return async function verifyAccessToken(token: string): Promise<VerifiedMcpToken> {
     if (!runtime.enabled) throw new McpAuthError('MCP is disabled.', 404, 'mcp_disabled');
@@ -33,9 +34,9 @@ export function createVerifier(config: AppConfig, options?: { jwks?: JwksResolve
     let payload: JWTPayload;
     try {
       if (options?.localPublicKey) {
-        ({ payload } = await jwtVerify(token, options.localPublicKey, { issuer: runtime.issuer, audience: runtime.resource }));
+        ({ payload } = await jwtVerify(token, options.localPublicKey, claims));
       } else if (resolver) {
-        ({ payload } = await jwtVerify(token, resolver, { issuer: runtime.issuer, audience: runtime.resource }));
+        ({ payload } = await jwtVerify(token, resolver, claims));
       } else {
         throw new McpAuthError('MCP issuer verification is not configured.', 503, 'mcp_not_configured');
       }

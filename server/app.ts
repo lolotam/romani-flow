@@ -127,7 +127,11 @@ export function createApp(deps: AppDependencies): Express {
 
   // MCP connector (disabled by default via config). Mounted before the generic
   // JSON parser so the streamable endpoint parses its own body.
-  if (config.mcpEnabled) {
+  if (config.mcpEnabled && config.mcpAuthMode === 'local') {
+    app.use('/api/mcp', (_req, res, next) => {
+      res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin' });
+      next();
+    });
     const mcpRouter = createMcpRouter({ config, db, documents, reminders });
     app.use('/api/mcp', mcpRouter);
     app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, documents));

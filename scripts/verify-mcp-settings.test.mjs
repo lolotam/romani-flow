@@ -19,6 +19,9 @@ test('only an owner reads and writes the settings', () =>
     const owner = await link(f, { user: 'owner', scope: OWNER_SCOPE });
     const read = await callTool(f, owner.token, 'get_reminder_settings', {});
     assert.equal(read.result.isError, undefined);
+    const legacyAdmin = await link(f, { user: 'admin', scope: OWNER_SCOPE });
+    const legacyRead = await callTool(f, legacyAdmin.token, 'get_reminder_settings', {});
+    assert.equal(legacyRead.result.isError, undefined);
 
     const viewer = await link(f, { user: 'viewer', scope: OWNER_SCOPE });
     const refused = await callTool(f, viewer.token, 'get_reminder_settings', {});

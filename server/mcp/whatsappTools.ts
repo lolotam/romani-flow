@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { listRows } from '../repositories/base.js';
 import { getWorkspaceInstance } from '../whatsapp/instance.js';
+import { getBoolean } from '../repositories/settings.js';
 import { createWhatsAppConfirmation, getWhatsAppConfirmationStatus } from './confirmation.js';
 import { audit, authorize, currentPrincipal, defineTool, ok, run } from './tools.js';
 import type { McpDeps, McpPrincipal } from './types.js';
@@ -22,7 +23,7 @@ export function registerWhatsAppTools(
 ): void {
   const { db, config, reminders } = deps;
 
-  defineTool(server, 
+  defineTool(server,
     'list_whatsapp_recipients',
     'List the WhatsApp recipients of the workspace.',
     z.object({}).strict(),
@@ -39,7 +40,7 @@ export function registerWhatsAppTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'add_whatsapp_recipient',
     'Add a WhatsApp recipient. A new recipient is disabled until it is enabled.',
     z.object({
@@ -51,8 +52,11 @@ export function registerWhatsAppTools(
         const p = currentPrincipal(db, principal);
         authorize(p, 'whatsapp.write', 'owner');
         const instance = getWorkspaceInstance(db, p.scope.workspaceId, reminders.instance);
-        const store = reminders.forWorkspace(p.scope, instance).store;
-        const id = store.saveRecipient({ label, phone, enabled: false });
+        const runtime = reminders.forWorkspace(p.scope, instance);
+        const id = await runtime.mutate(() => {
+          authorize(currentPrincipal(db, p), 'whatsapp.write', 'owner');
+          return runtime.store.saveRecipient({ label, phone, enabled: false });
+        });
         audit(deps, p, 'add_whatsapp_recipient', 'ok', { id });
         const rows = listRows(db, p.scope, 'whatsapp_recipients', {
           filters: [{ field: 'id', operator: 'eq', value: id }],
@@ -61,7 +65,7 @@ export function registerWhatsAppTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'update_whatsapp_recipient',
     'Update a WhatsApp recipient of the workspace.',
     z.object({
@@ -75,8 +79,11 @@ export function registerWhatsAppTools(
         const p = currentPrincipal(db, principal);
         authorize(p, 'whatsapp.write', 'owner');
         const instance = getWorkspaceInstance(db, p.scope.workspaceId, reminders.instance);
-        const store = reminders.forWorkspace(p.scope, instance).store;
-        store.saveRecipient(patch, id);
+        const runtime = reminders.forWorkspace(p.scope, instance);
+        await runtime.mutate(() => {
+          authorize(currentPrincipal(db, p), 'whatsapp.write', 'owner');
+          return runtime.store.saveRecipient(patch, id);
+        });
         audit(deps, p, 'update_whatsapp_recipient', 'ok', { id });
         const rows = listRows(db, p.scope, 'whatsapp_recipients', {
           filters: [{ field: 'id', operator: 'eq', value: id }],
@@ -85,7 +92,7 @@ export function registerWhatsAppTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'prepare_whatsapp_message',
     'Prepare a WhatsApp message and return the link of the confirmation. Nothing is sent.',
     z.object({
@@ -96,7 +103,14 @@ export function registerWhatsAppTools(
       run(async () => {
         const p = currentPrincipal(db, principal);
         authorize(p, 'whatsapp.send.confirmation', 'owner');
-        const confirmation = createWhatsAppConfirmation(db, config, p, recipient_id, text);
+        const instance = getWorkspaceInstance(db, p.scope.workspaceId, reminders.instance);
+        const confirmation = await reminders.forWorkspace(p.scope, instance).coordinator.runExclusive(() => {
+          authorize(currentPrincipal(db, p), 'whatsapp.send.confirmation', 'owner');
+          if (!getBoolean(db, p.scope, 'whatsapp.enabled')) {
+            throw Object.assign(new Error('WhatsApp sending is disabled.'), { code: 'whatsapp_disabled' });
+          }
+          return createWhatsAppConfirmation(db, config, p, recipient_id, text);
+        });
         audit(deps, p, 'prepare_whatsapp_message', 'ok', {
           confirmation_id: confirmation.confirmationId,
         });
@@ -104,7 +118,7 @@ export function registerWhatsAppTools(
       }),
   );
 
-  defineTool(server, 
+  defineTool(server,
     'get_whatsapp_confirmation_status',
     'Read the status of a prepared WhatsApp message.',
     z.object({ confirmation_id: z.string().trim().min(1) }).strict(),

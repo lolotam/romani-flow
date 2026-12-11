@@ -14,6 +14,7 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { mcpApi } from './fixtures/mcp.mjs';
 import { link, callTool, payloadOf } from './fixtures/mcp-flow.mjs';
+import { setSetting } from '../server/repositories/settings.ts';
 
 const SCOPE = 'whatsapp.read whatsapp.write whatsapp.send.confirmation';
 const PHONE = '+99900000002';
@@ -28,6 +29,7 @@ async function loadPlaywright() {
 
 async function run() {
   await mcpApi(async (f) => {
+    setSetting(f.db, { workspaceId: 'ws_legacy' }, 'whatsapp.enabled', true);
     f.db
       .prepare(
         'INSERT INTO whatsapp_recipients(id,workspace_id,label,phone,enabled,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
@@ -68,7 +70,12 @@ async function run() {
         'The message does not become a script of the page.',
       );
 
-      await page.click('button[type="submit"]');
+      const [submitted] = await Promise.all([
+        page.waitForResponse((response) => response.request().method() === 'POST' &&
+          response.url() === confirmation.confirmationUrl),
+        page.click('button[type="submit"]'),
+      ]);
+      assert.equal(submitted.status(), 200, await submitted.text());
       await page.waitForFunction(() => document.body.innerText.includes('Message sent'), null, {
         timeout: 15000,
       });
