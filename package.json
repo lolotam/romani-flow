@@ -30,7 +30,8 @@
     "test:whatsapp": "node --import tsx --test scripts/verify-whatsapp-data.test.mjs scripts/verify-whatsapp-selection.test.mjs scripts/verify-whatsapp-dispatch.test.mjs scripts/verify-whatsapp-renewal.test.mjs scripts/verify-whatsapp-provider.test.mjs scripts/verify-whatsapp-integration.test.mjs scripts/verify-whatsapp-recovery.test.mjs scripts/verify-whatsapp-shutdown.test.mjs scripts/verify-whatsapp-review-fixes.test.mjs scripts/verify-notification-language.test.mjs",
     "test:smtp": "node --import tsx --test scripts/verify-member-smtp-migration.test.mjs scripts/verify-member-smtp-repository.test.mjs scripts/verify-member-smtp-send.test.mjs scripts/verify-member-smtp-api.test.mjs scripts/verify-member-smtp-backup.test.mjs scripts/verify-credential-encryption.test.mjs scripts/verify-sender-name.test.mjs",
     "test:runtime": "node --import tsx --test scripts/verify-runtime-diagnostics.test.mjs",
-    "test:mcp": "node --import tsx --test scripts/verify-mcp-config.test.mjs"
+    "test:mcp": "node --import tsx --test scripts/verify-mcp.test.mjs scripts/verify-mcp-config.test.mjs scripts/verify-mcp-auth.test.mjs scripts/verify-mcp-documents.test.mjs scripts/verify-mcp-settings.test.mjs scripts/verify-mcp-confirmation.test.mjs",
+    "test:mcp:browser": "node --import tsx scripts/verify-mcp-browser.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.10.0",
@@ -75,6 +76,7 @@
     "express": "^5.3.0",
     "framer-motion": "^11.18.2",
     "input-otp": "^1.4.2",
+    "jose": "^6.3.1",
     "jsonwebtoken": "^9.0.3",
     "lucide-react": "^0.462.0",
     "multer": "^2.5.0",

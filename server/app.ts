@@ -93,14 +93,6 @@ export function createApp(deps: AppDependencies): Express {
   }
   const app = express();
 
-  // MCP connector (disabled by default via config). Mounted before generic JSON parser
-  // for the streamable endpoint's own body handling; metadata/confirm routes are safe.
-  if (config.mcpEnabled) {
-    const mcpRouter = createMcpRouter({ config, db, storage, documents, reminders });
-    app.use('/api/mcp', mcpRouter);
-    app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, storage));
-  }
-
   // One service per application. The transport is injected, so the pipeline
   // never reaches a provider by accident.
   const extraction = createExtractionService(
@@ -129,9 +121,17 @@ export function createApp(deps: AppDependencies): Express {
     next();
   });
 
-  // The cookie parser runs before the extraction route: the route needs the
-  // session, and it brings its own body parser for the prepared document.
+  // The cookie parser runs before every route that needs the session: the
+  // extraction route and the MCP connector both read it.
   app.use(cookieParser());
+
+  // MCP connector (disabled by default via config). Mounted before the generic
+  // JSON parser so the streamable endpoint parses its own body.
+  if (config.mcpEnabled) {
+    const mcpRouter = createMcpRouter({ config, db, documents, reminders });
+    app.use('/api/mcp', mcpRouter);
+    app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, documents));
+  }
 
   const authenticated = requireAuth(config, db);
   const signedIn = requireAuth(config, db);

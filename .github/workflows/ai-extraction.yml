@@ -37,6 +37,7 @@ jobs:
       - run: npm run test:workspace
       - run: npm run test:smtp
       - run: npm run test:runtime
+      - run: npm run test:mcp
       - run: npm run verify:api:local
   browser-gates:
     runs-on: ubuntu-24.04
@@ -64,3 +65,5 @@ jobs:
       - run: node scripts/verify-extraction-browser.mjs --built
       - if: matrix.browser == 'chromium'
         run: node scripts/verify-document-layout.mjs
+      - if: matrix.browser == 'chromium'
+        run: npm run test:mcp:browser

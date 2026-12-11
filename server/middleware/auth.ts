@@ -82,6 +82,12 @@ export function readSession(config: AppConfig, req: Request): SessionUser | null
   }
 }
 
+/** The raw session token of a request, used to bind a one-time form to it. */
+export function sessionToken(config: AppConfig, req: Request): string | null {
+  const token = req.cookies?.[config.cookieName];
+  return typeof token === 'string' && token.length > 0 ? token : null;
+}
+
 /** Rejects the request with 401 when no valid session is present. */
 export function requireAuth(config: AppConfig, db: Db) {
   return (req: Request, res: Response, next: NextFunction): void => {

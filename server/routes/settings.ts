@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import cron from 'node-cron';
 import type { AppConfig } from '../config.js';
 import type { Db } from '../db/connection.js';
 import { asyncHandler } from '../middleware/errorHandler.js';
@@ -10,7 +9,7 @@ import {
 } from '../repositories/settings.js';
 import type { ExtractionService } from '../extraction/service.js';
 import type { CandidateValidation } from '../extraction/candidates.js';
-import { NOTIFICATION_INTERVALS } from '../services/intervals.js';
+import { collectSettings } from '../services/settingsRules.js';
 import { mayChangeSchedule, type CronService } from '../services/cronService.js';
 import type { WhatsAppReminders } from '../notifications/whatsapp/service.js';
 import type { Mailer } from '../services/mailer.js';
@@ -25,126 +24,10 @@ import { getWorkspaceInstance } from '../whatsapp/instance.js';
  *
  * The SMTP credentials and the JWT secret live in the environment and are never
  * stored here.
+ *
+ * The validation itself lives in `services/settingsRules.ts`, so the MCP
+ * connector accepts and refuses exactly the same values as this route.
  */
-
-const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
-interface Rule {
-  validate: (value: unknown) => SettingValue | null;
-  message: string;
-}
-
-function boolRule(): Rule {
-  return {
-    validate: (value) => (typeof value === 'boolean' ? value : null),
-    message: 'must be true or false',
-  };
-}
-
-function numberRule(min: number, max: number): Rule {
-  return {
-    validate: (value) => {
-      const parsed = typeof value === 'number' ? value : Number(value);
-      if (!Number.isFinite(parsed) || parsed < min || parsed > max) return null;
-      return parsed;
-    },
-    message: `must be a number between ${min} and ${max}`,
-  };
-}
-
-function stringRule(maxLength: number): Rule {
-  return {
-    validate: (value) =>
-      typeof value === 'string' && value.length <= maxLength ? value : null,
-    message: `must be a string of at most ${maxLength} characters`,
-  };
-}
-
-function emailListRule(): Rule {
-  return {
-    validate: (value) => {
-      if (!Array.isArray(value)) return null;
-      const items = value.map((entry) => String(entry).trim()).filter(Boolean);
-      if (!items.every((entry) => EMAIL_PATTERN.test(entry))) return null;
-      return items;
-    },
-    message: 'must be a list of valid email addresses',
-  };
-}
-
-function intervalRule(): Rule {
-  return {
-    validate: (value) => {
-      if (!Array.isArray(value)) return null;
-      const items = value.map((entry) => Number.parseInt(String(entry), 10));
-      if (!items.every((item) => (NOTIFICATION_INTERVALS as readonly number[]).includes(item))) {
-        return null;
-      }
-      return [...new Set(items)].map(String);
-    },
-    message: `must be a combination of ${NOTIFICATION_INTERVALS.join(', ')}`,
-  };
-}
-
-function languageRule(): Rule {
-  return {
-    validate: (value) => (value === 'ar' || value === 'en' ? value : null),
-    message: "must be 'ar' or 'en'",
-  };
-}
-
-/** The provider of an extraction is one of the two supported ones, or none. */
-function providerRule(): Rule {
-  return {
-    validate: (value) => (value === '' || value === 'groq' || value === 'openrouter' ? value : null),
-    message: "must be '', 'groq' or 'openrouter'",
-  };
-}
-
-/** The model of an extraction is an empty value or one model identifier. */
-function modelRule(): Rule {
-  return {
-    validate: (value) =>
-      typeof value === 'string' &&
-      value.length <= 128 &&
-      (value === '' || /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.:-]+$/.test(value))
-        ? value
-        : null,
-    message: 'must be empty or a model identifier of at most 128 characters',
-  };
-}
-
-function cronRule(): Rule {
-  return {
-    validate: (value) => {
-      if (typeof value !== 'string') return null;
-      const expression = value.trim();
-      if (!/^\S+\s+\S+\s+\S+\s+\S+\s+\S+$/.test(expression)) return null;
-      return cron.validate(expression) ? expression : null;
-    },
-    message: 'must be a valid five-field cron expression',
-  };
-}
-
-const EDITABLE: Record<string, Rule> = {
-  'whatsapp.enabled': boolRule(),
-  'whatsapp.language': languageRule(),
-  'email.enabled': boolRule(),
-  'email.recipients': emailListRule(),
-  'email.cc': emailListRule(),
-  'email.from_name': stringRule(100),
-  'email.language': languageRule(),
-  'email.notification_intervals': intervalRule(),
-  'expiry_warning_days': numberRule(1, 365),
-  'cron.enabled': boolRule(),
-  'cron.schedule': cronRule(),
-  'cron.days': numberRule(1, 365),
-  'cron.include_employees': boolRule(),
-  'cron.include_documents': boolRule(),
-  'ai_extraction.enabled': boolRule(),
-  'ai_extraction.provider': providerRule(),
-  'ai_extraction.model': modelRule(),
-};
 
 /**
  * The preferences of the extraction a validated selection is bound to.
@@ -276,37 +159,10 @@ export function createSettingsRouter(
       const body = (req.body?.settings ?? req.body ?? {}) as Record<string, unknown>;
       const scope = tenantOf(req);
 
-      const accepted: Record<string, SettingValue> = {};
-      const rejected: Array<{ key: string; reason: string }> = [];
-
-      for (const [key, rawValue] of Object.entries(body)) {
-        const rule = EDITABLE[key];
-
-        if (!rule) {
-          rejected.push({
-            key,
-            reason: key.startsWith('cron.last_')
-              ? 'This field is written by the scheduler and cannot be set.'
-              : 'This setting is not editable.',
-          });
-          continue;
-        }
-
-        const value = rule.validate(rawValue);
-        if (value === null) {
-          rejected.push({ key, reason: rule.message });
-          continue;
-        }
-
-        if (key === 'cron.schedule' && value === cron.currentSchedule()) continue;
-        const unavailable = workspaceRestriction(scope.workspaceId, reminders.scope.workspaceId, key);
-        if (unavailable) {
-          rejected.push({ key, reason: unavailable });
-          continue;
-        }
-
-        accepted[key] = value;
-      }
+      const { accepted, rejected } = collectSettings(body, {
+        skip: (key, value) => key === 'cron.schedule' && value === cron.currentSchedule(),
+        restriction: (key) => workspaceRestriction(scope.workspaceId, reminders.scope.workspaceId, key),
+      });
 
       // A partially applied configuration is worse than a rejected one.
       if (rejected.length > 0) {

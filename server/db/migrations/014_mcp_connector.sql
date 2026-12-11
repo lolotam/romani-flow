@@ -38,12 +38,25 @@ CREATE TABLE IF NOT EXISTS mcp_whatsapp_confirmations (
   expires_at TEXT NOT NULL,
   decided_at TEXT,
   dispatched_at TEXT,
+  attempted_at TEXT,
   completed_at TEXT,
   confirmation_token_hash TEXT NOT NULL UNIQUE
 );
 
 CREATE INDEX IF NOT EXISTS idx_mcp_whatsapp_confirmations_lookup
   ON mcp_whatsapp_confirmations(workspace_id, account_id, status, created_at);
+
+-- Registered OAuth clients of Romani's own authorization server.
+-- The registered redirect URIs are the only ones the authorization endpoint
+-- accepts, and they are matched exactly.
+CREATE TABLE IF NOT EXISTS mcp_oauth_clients (
+  client_id TEXT PRIMARY KEY,
+  client_name TEXT,
+  redirect_uris_json TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  revoked_at TEXT
+);
 
 CREATE TABLE IF NOT EXISTS mcp_audit_events (
   id TEXT PRIMARY KEY,
@@ -67,13 +80,14 @@ CREATE TABLE IF NOT EXISTS mcp_upload_handoffs (
   issuer TEXT NOT NULL,
   subject TEXT NOT NULL,
   client_id TEXT NOT NULL,
-  status TEXT NOT NULL CHECK (status IN ('pending','uploaded','consumed','expired','cancelled')),
+  status TEXT NOT NULL CHECK (status IN ('pending','uploaded','claimed','consumed','expired','cancelled')),
   upload_id TEXT REFERENCES pending_uploads(id) ON DELETE SET NULL,
   file_name TEXT,
   mime_type TEXT,
   size_bytes INTEGER,
   created_at TEXT NOT NULL,
   expires_at TEXT NOT NULL,
+  claimed_at TEXT,
   used_at TEXT,
   token_hash TEXT NOT NULL UNIQUE
 );
@@ -84,7 +98,7 @@ CREATE TABLE IF NOT EXISTS mcp_link_states (
   state TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   account_id TEXT NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
-  code_verifier TEXT NOT NULL,
+  code_challenge TEXT NOT NULL,
   nonce TEXT NOT NULL,
   issuer TEXT NOT NULL,
   client_id TEXT NOT NULL,

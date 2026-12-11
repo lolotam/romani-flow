@@ -1,4 +1,4 @@
-﻿import { createId } from '../repositories/base.js';
+import { createId } from '../repositories/base.js';
 import type { Db } from '../db/connection.js';
 import type { McpAuditEvent } from './types.js';
 

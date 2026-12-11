@@ -21,12 +21,14 @@ export type JwksResolver = ReturnType<typeof createRemoteJWKSet>;
 
 export function createVerifier(config: AppConfig, options?: { jwks?: JwksResolver; localPublicKey?: KeyObject }) {
   const runtime = getMcpRuntimeConfig(config);
-  const resolver = options?.jwks ?? (runtime.jwksUri && !(runtime.issuer.startsWith('http://') && config.env !== 'production')
-    ? createRemoteJWKSet(new URL(runtime.jwksUri))
-    : null);
+  // Only an external issuer is verified against a remote key set. The local
+  // authorization server signs with the key of this process.
+  const resolver =
+    options?.jwks ?? (runtime.mode === 'external' ? createRemoteJWKSet(new URL(runtime.jwksUri)) : null);
 
   return async function verifyAccessToken(token: string): Promise<VerifiedMcpToken> {
     if (!runtime.enabled) throw new McpAuthError('MCP is disabled.', 404, 'mcp_disabled');
+    if (!runtime.mode) throw new McpAuthError('MCP is not configured.', 503, 'mcp_not_configured');
 
     let payload: JWTPayload;
     try {

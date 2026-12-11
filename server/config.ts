@@ -12,6 +12,20 @@ import { readExtractionConfig, type ExtractionConfig } from './extraction/config
 export type NodeEnv = 'development' | 'production' | 'test';
 export type AuthProvider = 'legacy' | 'clerk';
 
+/**
+ * Who owns the OAuth authorization server of the MCP connector.
+ *
+ * - `local`: Romani itself is the authorization server. It owns the
+ *   authorization endpoint, the token endpoint, the JWKS and the dynamic client
+ *   registration. The issuer is the deployment's own address.
+ * - `external`: an external authorization server mints the tokens. Romani only
+ *   verifies them against the configured JWKS and never issues one.
+ *
+ * The mode is never inferred: an operator states it, so a deployment can never
+ * silently start minting tokens for an issuer it does not own.
+ */
+export type McpAuthMode = 'local' | 'external';
+
 export interface SmtpConfig {
   host: string;
   port: number;
@@ -72,6 +86,12 @@ export interface AppConfig {
   publicBaseUrl: string;
   /** Secret used to sign MCP browser-handoff and confirmation state. Falls back to JWT secret. */
   mcpActionSecret: string;
+  /** Who owns the authorization server. Null while MCP is not configured. */
+  mcpAuthMode: McpAuthMode | null;
+  /** The raw `ROMANI_MCP_AUTH_MODE` text, kept so an invalid value can be named. */
+  mcpAuthModeRaw: string;
+  /** The JWKS of the external issuer. Required in `external` mode only. */
+  mcpJwksUri: string;
 }
 
 const MIN_ADMIN_PASSWORD_LENGTH = 12;
@@ -241,7 +261,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mcpAllowedClientIds: readList(env, 'ROMANI_MCP_ALLOWED_CLIENT_IDS', []),
     publicBaseUrl: readString(env, 'ROMANI_PUBLIC_BASE_URL', ''),
     mcpActionSecret: readString(env, 'ROMANI_MCP_ACTION_SECRET', readString(env, 'JWT_SECRET', '')),
+    mcpAuthMode: readMcpAuthMode(env),
+    mcpAuthModeRaw: readString(env, 'ROMANI_MCP_AUTH_MODE', ''),
+    mcpJwksUri: readString(env, 'ROMANI_MCP_JWKS_URI', ''),
   };
+}
+
+/** Reads the declared authorization-server owner. Nothing is ever inferred. */
+function readMcpAuthMode(env: NodeJS.ProcessEnv): McpAuthMode | null {
+  const raw = readString(env, 'ROMANI_MCP_AUTH_MODE', '').toLowerCase();
+  if (raw === 'local' || raw === 'external') return raw;
+  return null;
 }
 
 /**
@@ -289,7 +319,12 @@ export function validateConfig(config: AppConfig): void {
     problems.push(`ADMIN_SEED_PASSWORD must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters long.`);
   }
 
-  const mcpConfigured = config.mcpEnabled || Boolean(config.mcpIssuer) || Boolean(config.mcpResource) || config.mcpAllowedClientIds.length > 0;
+  const mcpConfigured =
+    config.mcpEnabled ||
+    Boolean(config.mcpIssuer) ||
+    Boolean(config.mcpResource) ||
+    config.mcpAllowedClientIds.length > 0 ||
+    Boolean(config.mcpAuthModeRaw);
   if (config.mcpEnabled) {
     if (!config.mcpIssuer) problems.push('ROMANI_MCP_ISSUER is required when MCP is enabled.');
     if (!config.mcpResource) problems.push('ROMANI_MCP_RESOURCE is required when MCP is enabled.');
@@ -297,10 +332,18 @@ export function validateConfig(config: AppConfig): void {
       problems.push('ROMANI_MCP_ALLOWED_CLIENT_IDS is required when MCP is enabled.');
     }
     if (!config.publicBaseUrl) problems.push('ROMANI_PUBLIC_BASE_URL is required when MCP is enabled.');
+    if (!config.mcpAuthMode) {
+      problems.push(
+        'ROMANI_MCP_AUTH_MODE is required when MCP is enabled and must be "local" or "external".',
+      );
+    } else if (config.mcpAuthModeRaw && config.mcpAuthModeRaw.toLowerCase() !== config.mcpAuthMode) {
+      problems.push('ROMANI_MCP_AUTH_MODE must be "local" or "external".');
+    }
     for (const [name, value] of [
       ['ROMANI_MCP_ISSUER', config.mcpIssuer],
       ['ROMANI_MCP_RESOURCE', config.mcpResource],
       ['ROMANI_PUBLIC_BASE_URL', config.publicBaseUrl],
+      ['ROMANI_MCP_JWKS_URI', config.mcpJwksUri],
     ] as const) {
       if (!value) continue;
       try {
@@ -311,6 +354,30 @@ export function validateConfig(config: AppConfig): void {
         }
       } catch {
         problems.push(`${name} must be a valid URL.`);
+      }
+    }
+    if (config.mcpAuthMode === 'local') {
+      // The issuer identifies the authorization server. When Romani owns it, the
+      // issuer is this deployment's own address and nothing else may claim it.
+      const expectedIssuer = config.publicBaseUrl ? `${config.publicBaseUrl.replace(/\/$/, '')}/api/mcp/oauth` : '';
+      const expectedResource = config.publicBaseUrl ? `${config.publicBaseUrl.replace(/\/$/, '')}/api/mcp` : '';
+      if (expectedIssuer && config.mcpIssuer && config.mcpIssuer !== expectedIssuer) {
+        problems.push(
+          `ROMANI_MCP_ISSUER must be "${expectedIssuer}" when ROMANI_MCP_AUTH_MODE is "local".`,
+        );
+      }
+      if (expectedResource && config.mcpResource && config.mcpResource !== expectedResource) {
+        problems.push(
+          `ROMANI_MCP_RESOURCE must be "${expectedResource}" when ROMANI_MCP_AUTH_MODE is "local".`,
+        );
+      }
+      if (config.mcpJwksUri) {
+        problems.push('ROMANI_MCP_JWKS_URI must not be set when ROMANI_MCP_AUTH_MODE is "local".');
+      }
+    }
+    if (config.mcpAuthMode === 'external') {
+      if (!config.mcpJwksUri) {
+        problems.push('ROMANI_MCP_JWKS_URI is required when ROMANI_MCP_AUTH_MODE is "external".');
       }
     }
     if (config.mcpActionSecret.length < 32) {

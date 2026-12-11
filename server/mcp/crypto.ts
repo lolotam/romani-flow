@@ -1,4 +1,4 @@
-﻿import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 function b64url(input: Buffer | string): string {
   return Buffer.from(input).toString('base64url');

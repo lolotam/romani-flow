@@ -1,4 +1,4 @@
-﻿import { createId } from '../repositories/base.js';
+import { createId } from '../repositories/base.js';
 import type { Db } from '../db/connection.js';
 import { findAdminById } from '../repositories/adminUsers.js';
 import { isWorkspaceSuspended } from '../repositories/workspaces.js';
@@ -30,6 +30,28 @@ export function parseScopes(value: unknown): McpScopeName[] {
   ]);
   return [...new Set(value.split(/\s+/).map((s) => s.trim()).filter(Boolean))]
     .filter((s): s is McpScopeName => allowed.has(s as McpScopeName));
+}
+
+/**
+ * The scopes of a stored link.
+ *
+ * The scopes of a link are stored as a list, while the scopes of a token are
+ * a space separated string. Both are read here.
+ */
+export function parseStoredScopes(value: unknown): McpScopeName[] {
+  if (Array.isArray(value)) {
+    return value.filter((entry): entry is McpScopeName => typeof entry === 'string') as McpScopeName[];
+  }
+  if (typeof value !== 'string') return [];
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((entry): entry is McpScopeName => typeof entry === 'string') as McpScopeName[];
+    }
+  } catch {
+    // The value is not a list; it is the space separated form of a token.
+  }
+  return parseScopes(value);
 }
 
 export function hasScope(principal: McpPrincipal, scope: McpScopeName): boolean {
@@ -140,4 +162,31 @@ export function revokeLink(db: Db, scope: { workspaceId: string; accountId: stri
     .prepare(`UPDATE mcp_identity_links SET revoked_at = ?, updated_at = ? WHERE id = ? AND workspace_id = ? AND account_id = ? AND revoked_at IS NULL`)
     .run(now, now, linkId, scope.workspaceId, scope.accountId);
   return Number(result.changes) > 0;
+}
+
+/**
+ * Revokes the links of an account.
+ *
+ * The revocation takes effect at once: the next operation of a revoked link
+ * is refused, because the link is no longer active.
+ */
+export function revokeLinks(
+  db: Db,
+  scope: { workspaceId: string; accountId: string },
+  options: { clientId?: string | null } = {},
+): number {
+  const now = new Date().toISOString();
+  const clientId = options.clientId ?? null;
+  const result = clientId
+    ? db
+        .prepare(
+          `UPDATE mcp_identity_links SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND account_id = ? AND client_id = ? AND revoked_at IS NULL`,
+        )
+        .run(now, now, scope.workspaceId, scope.accountId, clientId)
+    : db
+        .prepare(
+          `UPDATE mcp_identity_links SET revoked_at = ?, updated_at = ? WHERE workspace_id = ? AND account_id = ? AND revoked_at IS NULL`,
+        )
+        .run(now, now, scope.workspaceId, scope.accountId);
+  return Number(result.changes);
 }

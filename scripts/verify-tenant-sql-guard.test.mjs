@@ -28,7 +28,9 @@ import path from 'node:path';
 const TENANT_TABLES = ['companies', 'ministries', 'document_types', 'positions', 'employees', 'documents',
   'email_log', 'expiry_notifications', 'pending_uploads', 'form_defaults', 'document_drafts',
   'whatsapp_recipients', 'whatsapp_jobs', 'whatsapp_attempts', 'workspace_settings', 'admin_users',
-  'upload_cleanup_queue', 'workspace_usage', 'member_smtp_settings'];
+  'upload_cleanup_queue', 'workspace_usage', 'member_smtp_settings',
+  'mcp_identity_links', 'mcp_whatsapp_confirmations', 'mcp_upload_handoffs', 'mcp_link_states',
+  'mcp_auth_codes', 'mcp_audit_events'];
 
 /** A table name chosen at run time can be any tenant table, so it is held to the same rule. */
 const INTERPOLATED_TABLE = /\b(?:FROM|INTO|UPDATE|JOIN)\s+"?\$\{/i;
@@ -73,6 +75,40 @@ const ALLOWED = [
     reason: 'Re-reads the role of the authenticated account itself.' },
   { file: 'server/index.ts', statement: 'SELECT COUNT(*) AS total FROM admin_users',
     reason: 'Boot-time bootstrap check for whether any account exists; no request context.' },
+  // The tables of the MCP connector. Every statement that carries a workspace
+  // binds it. The statements below are keyed by a secret that the server
+  // generated and that never leaves it, and the row they read carries the
+  // workspace that everything afterwards uses.
+  { file: 'server/mcp/identity.ts', statement: 'SELECT * FROM mcp_identity_links WHERE issuer = ? AND subject = ? AND client_id = ? AND revoked_at IS NULL',
+    reason: 'The identity of the access token names the link; the workspace of the link is the one the row carries.' },
+  { file: 'server/mcp/identity.ts', statement: 'UPDATE mcp_identity_links SET last_seen_at = ?, updated_at = ? WHERE id = ?',
+    reason: 'Touches only the link that the server just resolved for this request.' },
+  { file: 'server/mcp/identity.ts', statement: 'UPDATE mcp_identity_links SET scopes_json = ?, updated_at = ?, revoked_at = NULL WHERE id = ?',
+    reason: 'Updates only the link that the server just resolved for this request.' },
+  { file: 'server/mcp/confirmation.ts', statement: 'SELECT * FROM mcp_whatsapp_confirmations WHERE id = ?',
+    reason: 'The confirmation is found by a server-generated id; the token of the link is verified right after, and the workspace of the row scopes everything that follows.' },
+  { file: 'server/mcp/confirmation.ts', statement: 'SELECT * FROM mcp_whatsapp_confirmations WHERE id=?',
+    reason: 'The same read inside the atomic claim of the approval.' },
+  { file: 'server/mcp/confirmation.ts', statement: "UPDATE mcp_whatsapp_confirmations SET status='expired', completed_at=?, message_text='' WHERE id=? AND status='pending'",
+    reason: 'Expires the confirmation of the request; the account of the session was checked before the claim.' },
+  { file: 'server/mcp/confirmation.ts', statement: "UPDATE mcp_whatsapp_confirmations SET status='dispatching', decided_at=?, dispatched_at=?, attempted_at=? WHERE id=? AND status='pending'",
+    reason: 'The atomic claim of the approval of the request; it is the only statement that may lead to a send.' },
+  { file: 'server/mcp/confirmation.ts', statement: "UPDATE mcp_whatsapp_confirmations SET status='unknown', failure_code='interrupted', completed_at=?, message_text='' WHERE status='dispatching'",
+    reason: 'Boot-time recovery of the confirmations that a restart interrupted; it changes a state and returns nothing to a client.' },
+  { file: 'server/mcp/confirmation.ts', statement: 'UPDATE mcp_whatsapp_confirmations SET status=?, failure_code=?, provider_message_id=COALESCE(?, provider_message_id), completed_at=?, message_text=CASE WHEN ? THEN \'\' ELSE message_text END WHERE id=?',
+    reason: 'Records the outcome of the one attempt of the confirmation of the request.' },
+  { file: 'server/mcp/uploadHandoff.ts', statement: 'SELECT * FROM mcp_upload_handoffs WHERE id = ?',
+    reason: 'The handoff is found by a server-generated id; the token of the link is verified right after, and the handoff is claimed with its workspace and its account.' },
+  { file: 'server/mcp/uploadHandoff.ts', statement: "UPDATE mcp_upload_handoffs SET status = 'uploaded', upload_id = ?, size_bytes = ?, mime_type = ?, used_at = ? WHERE id = ? AND status = 'pending'",
+    reason: 'Records the upload of the handoff of the request; the account of the session was checked before it.' },
+  { file: 'server/mcp/oauthRouter.ts', statement: 'SELECT * FROM mcp_link_states WHERE state = ?',
+    reason: 'The state of a link request is a secret of 24 bytes that the server generated; it is bound to the account and the workspace of the request.' },
+  { file: 'server/mcp/oauthRouter.ts', statement: 'DELETE FROM mcp_link_states WHERE state = ?',
+    reason: 'The state of a link request is a secret of 24 bytes that the server generated; the request owns it.' },
+  { file: 'server/mcp/oauthRouter.ts', statement: 'SELECT * FROM mcp_auth_codes WHERE code_hash = ?',
+    reason: 'The authorization code is a secret of 32 bytes; only its hash is stored, and the code is used once.' },
+  { file: 'server/mcp/oauthRouter.ts', statement: 'UPDATE mcp_auth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL',
+    reason: 'The authorization code is a secret of 32 bytes; only its hash is stored, and the code is used once.' },
 ];
 
 function* sourceFiles(dir) {
