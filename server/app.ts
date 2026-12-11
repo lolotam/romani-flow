@@ -8,6 +8,8 @@ import type { Scope } from './repositories/base.js';
 import { requireAuth, requireAdmin, requireRole, tenantOf } from './middleware/auth.js';
 import { asyncHandler, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createMcpRouter } from './mcp/router.js';
+import { createMcpUploadHandoffRouter } from './mcp/uploadRoutes.js';
 import { createBackupRouter } from './routes/backup.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createEmailRouter } from './routes/email.js';
@@ -119,9 +121,21 @@ export function createApp(deps: AppDependencies): Express {
     next();
   });
 
-  // The cookie parser runs before the extraction route: the route needs the
-  // session, and it brings its own body parser for the prepared document.
+  // The cookie parser runs before every route that needs the session: the
+  // extraction route and the MCP connector both read it.
   app.use(cookieParser());
+
+  // MCP connector (disabled by default via config). Mounted before the generic
+  // JSON parser so the streamable endpoint parses its own body.
+  if (config.mcpEnabled && config.mcpAuthMode === 'local') {
+    app.use('/api/mcp', (_req, res, next) => {
+      res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin' });
+      next();
+    });
+    const mcpRouter = createMcpRouter({ config, db, documents, reminders });
+    app.use('/api/mcp', mcpRouter);
+    app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, documents));
+  }
 
   const authenticated = requireAuth(config, db);
   const signedIn = requireAuth(config, db);

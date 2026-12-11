@@ -40,7 +40,7 @@ test('the applied migrations end with the native auth and the member relay migra
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys=ON;');
   const result = runMigrations(db, migrationsDir);
-  assert.deepEqual(result.applied.slice(-2), ['012_native_auth_multitenant.sql', '013_member_smtp_settings.sql']);
+  assert.deepEqual(result.applied.slice(-3), ['012_native_auth_multitenant.sql', '013_member_smtp_settings.sql', '014_mcp_connector.sql']);
 
   const columns = db.prepare('PRAGMA table_info(member_smtp_settings)').all().map(column => column.name);
   assert.deepEqual(columns, ['workspace_id', 'account_id', 'host', 'port', 'secure', 'username', 'password_ciphertext',

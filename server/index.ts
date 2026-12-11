@@ -15,6 +15,7 @@ import { StorageService } from './services/storageService.js';
 import { createReminderRuntime } from './whatsapp/runtime.js';
 import { drainApplication } from './shutdown.js';
 import { stopRequestWork } from './middleware/requestWork.js';
+import { expirePendingConfirmations } from './mcp/confirmation.js';
 import { runtimeLine, safeErrorLine } from './services/runtime.js';
 
 /**
@@ -162,11 +163,21 @@ async function main(): Promise<void> {
   });
 
   startHeartbeat();
+  expirePendingConfirmations(db);
+  const mcpExpirySweep = setInterval(() => {
+    try {
+      expirePendingConfirmations(db);
+    } catch {
+      console.error('[mcp] confirmation expiry sweep failed; details suppressed');
+    }
+  }, 30_000);
+  mcpExpirySweep.unref();
 
   let shuttingDown = false;
   const shutdown = (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    clearInterval(mcpExpirySweep);
     console.log(`[server] ${signal} received, shutting down`);
     void drainApplication({ server, stopReminders: () => reminders.stop(),
       stopCron: () => cron.shutdown(), stopHandlers: () => stopRequestWork(app),

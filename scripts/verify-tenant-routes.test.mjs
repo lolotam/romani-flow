@@ -22,6 +22,8 @@ const NO_TENANT_DATA = {
   '/api/runtime': 'The state of the server process: uptime and memory, never tenant data.',
   '/api/cron/schedule': 'A write; its platform gate is proved in verify-tenant-isolation.',
   '/api/documents/:id/file': 'A write; the record is looked up through the caller\'s scope first.',
+  '/api/mcp': 'The MCP surface of the connector. It exists only when it is configured, and every call carries an OAuth token that is bound to one linked account and one workspace; a request without a token is refused before a tenant row is read.',
+  '/api/mcp/upload-handoff': 'The browser upload of the connector. It needs the session of the account that prepared the handoff, and the handoff is bound to that account and to its workspace.',
 };
 
 /** `ids` are legacy row ids; a probe is a URL or [URL, status, headers]; every probe runs as B and must neither fail nor reveal legacy data. */

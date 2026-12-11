@@ -63,6 +63,16 @@
 
 Both dependencies serve one optional feature that is **disabled by default**
 and requires an explicit owner authorization before any document is processed.
+
+### MCP connector (optional, off by default)
+```json
+"@modelcontextprotocol/sdk": "1.32.2" // MCP server transport and client (exact version)
+"jose": "^6.3.1"                       // JWT signing and verification of the OAuth tokens
+```
+
+The connector is disabled until `ROMANI_MCP_ENABLED` and the rest of its
+configuration are set. The SDK is pinned to one version, because the transport
+contract of the MCP protocol is what the clients speak.
 See [`docs/AI_DOCUMENT_EXTRACTION.md`](docs/AI_DOCUMENT_EXTRACTION.md).
 
 `pdfjs-dist` is pinned to an exact version on purpose: the renderer is
