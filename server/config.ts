@@ -60,6 +60,18 @@ export interface AppConfig {
   cronSchedule: string;
   /** Backend-only AI extraction settings. Disabled and unconfigured by default. */
   extraction: ExtractionConfig;
+  /** Whether the remote MCP connector is enabled. Disabled means no MCP surface. */
+  mcpEnabled: boolean;
+  /** OAuth issuer expected to have minted MCP access tokens. */
+  mcpIssuer: string;
+  /** OAuth protected-resource / audience value for this Romani MCP endpoint. */
+  mcpResource: string;
+  /** Allowed OAuth client ids, comma-separated in env. Empty disables MCP. */
+  mcpAllowedClientIds: string[];
+  /** Public base URL of this Romani deployment, used for metadata and upload handoff links. */
+  publicBaseUrl: string;
+  /** Secret used to sign MCP browser-handoff and confirmation state. Falls back to JWT secret. */
+  mcpActionSecret: string;
 }
 
 const MIN_ADMIN_PASSWORD_LENGTH = 12;
@@ -223,6 +235,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     cronEnabled: readBool(env, 'CRON_ENABLED', true),
     cronSchedule: readString(env, 'CRON_SCHEDULE', '0 8 * * *'),
     extraction: readExtractionConfig(env),
+    mcpEnabled: readBool(env, 'ROMANI_MCP_ENABLED', false),
+    mcpIssuer: readString(env, 'ROMANI_MCP_ISSUER', ''),
+    mcpResource: readString(env, 'ROMANI_MCP_RESOURCE', ''),
+    mcpAllowedClientIds: readList(env, 'ROMANI_MCP_ALLOWED_CLIENT_IDS', []),
+    publicBaseUrl: readString(env, 'ROMANI_PUBLIC_BASE_URL', ''),
+    mcpActionSecret: readString(env, 'ROMANI_MCP_ACTION_SECRET', readString(env, 'JWT_SECRET', '')),
   };
 }
 
@@ -269,6 +287,38 @@ export function validateConfig(config: AppConfig): void {
   }
   if (config.adminSeedPassword && config.adminSeedPassword.length < MIN_ADMIN_PASSWORD_LENGTH) {
     problems.push(`ADMIN_SEED_PASSWORD must be at least ${MIN_ADMIN_PASSWORD_LENGTH} characters long.`);
+  }
+
+  const mcpConfigured = config.mcpEnabled || Boolean(config.mcpIssuer) || Boolean(config.mcpResource) || config.mcpAllowedClientIds.length > 0;
+  if (config.mcpEnabled) {
+    if (!config.mcpIssuer) problems.push('ROMANI_MCP_ISSUER is required when MCP is enabled.');
+    if (!config.mcpResource) problems.push('ROMANI_MCP_RESOURCE is required when MCP is enabled.');
+    if (config.mcpAllowedClientIds.length === 0) {
+      problems.push('ROMANI_MCP_ALLOWED_CLIENT_IDS is required when MCP is enabled.');
+    }
+    if (!config.publicBaseUrl) problems.push('ROMANI_PUBLIC_BASE_URL is required when MCP is enabled.');
+    for (const [name, value] of [
+      ['ROMANI_MCP_ISSUER', config.mcpIssuer],
+      ['ROMANI_MCP_RESOURCE', config.mcpResource],
+      ['ROMANI_PUBLIC_BASE_URL', config.publicBaseUrl],
+    ] as const) {
+      if (!value) continue;
+      try {
+        const url = new URL(value);
+        const allowHttp = config.env !== 'production' && url.protocol === 'http:';
+        if (url.protocol !== 'https:' && !allowHttp) {
+          problems.push(`${name} must use https (http is allowed only outside production).`);
+        }
+      } catch {
+        problems.push(`${name} must be a valid URL.`);
+      }
+    }
+    if (config.mcpActionSecret.length < 32) {
+      problems.push('ROMANI_MCP_ACTION_SECRET (or JWT_SECRET) must be at least 32 characters when MCP is enabled.');
+    }
+  } else if (mcpConfigured) {
+    // Partial MCP config is fail-closed: no endpoint exposure until explicitly enabled.
+    config.mcpEnabled = false;
   }
 
   if (problems.length > 0) {

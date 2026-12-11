@@ -8,6 +8,8 @@ import type { Scope } from './repositories/base.js';
 import { requireAuth, requireAdmin, requireRole, tenantOf } from './middleware/auth.js';
 import { asyncHandler, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/auth.js';
+import { createMcpRouter } from './mcp/router.js';
+import { createMcpUploadHandoffRouter } from './mcp/uploadRoutes.js';
 import { createBackupRouter } from './routes/backup.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createEmailRouter } from './routes/email.js';
@@ -90,6 +92,14 @@ export function createApp(deps: AppDependencies): Express {
     cron.setReminderEnqueue(wsScope, () => rt.schedule());
   }
   const app = express();
+
+  // MCP connector (disabled by default via config). Mounted before generic JSON parser
+  // for the streamable endpoint's own body handling; metadata/confirm routes are safe.
+  if (config.mcpEnabled) {
+    const mcpRouter = createMcpRouter({ config, db, storage, documents, reminders });
+    app.use('/api/mcp', mcpRouter);
+    app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, storage));
+  }
 
   // One service per application. The transport is injected, so the pipeline
   // never reaches a provider by accident.
