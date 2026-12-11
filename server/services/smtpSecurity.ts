@@ -143,37 +143,6 @@ export async function assertPublicHost(host: string): Promise<void> {
   }
 }
 
-/**
- * Custom DNS lookup callback for nodemailer transport to prevent DNS rebinding
- * at socket connection time.
- */
-export function createSecureLookup() {
-  return (
-    hostname: string,
-    options: dns.LookupOptions,
-    callback: (err: NodeJS.ErrnoException | null, address?: string | dns.LookupAddress[], family?: number) => void,
-  ) => {
-    dns.lookup(hostname, options, (err, address, family) => {
-      if (err) return callback(err);
-
-      if (Array.isArray(address)) {
-        for (const item of address) {
-          if (isPrivateOrReservedIp(item.address)) {
-            return callback(new Error(`Connecting to private IP address is forbidden (${item.address}).`));
-          }
-        }
-        return callback(null, address, family);
-      }
-
-      if (typeof address === 'string' && isPrivateOrReservedIp(address)) {
-        return callback(new Error(`Connecting to private IP address is forbidden (${address}).`));
-      }
-
-      callback(null, address, family);
-    });
-  };
-}
-
 export class SmtpSecurityError extends Error {
   readonly code = 'smtp_host_forbidden';
   readonly status = 400;

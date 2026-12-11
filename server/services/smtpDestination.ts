@@ -18,10 +18,11 @@ const PRIVATE_ADDRESSES = (() => {
   for (const [network, prefix] of [
     ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
     ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15],
+    ['198.51.100.0', 24], ['203.0.113.0', 24],
     ['224.0.0.0', 4], ['240.0.0.0', 4],
   ] as const) blockList.addSubnet(network, prefix, 'ipv4');
   for (const [network, prefix] of [
-    ['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32],
+    ['::', 128], ['::1', 128], ['100::', 64], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32],
   ] as const) blockList.addSubnet(network, prefix, 'ipv6');
   return blockList;
 })();
@@ -38,11 +39,9 @@ export function normalizeSmtpHost(host: string): string {
 /** True when the address is one the server refuses to reach. */
 export function isPrivateSmtpAddress(address: string): boolean {
   const value = address.trim().toLowerCase();
-  // An IPv4-mapped IPv6 address is the same address in another notation.
-  const mapped = value.startsWith('::ffff:') && net.isIP(value.slice(7)) === 4 ? value.slice(7) : value;
-  const family = net.isIP(mapped);
-  if (family === 4) return PRIVATE_ADDRESSES.check(mapped, 'ipv4');
-  if (family === 6) return PRIVATE_ADDRESSES.check(mapped, 'ipv6');
+  const family = net.isIP(value);
+  if (family === 4) return PRIVATE_ADDRESSES.check(value, 'ipv4');
+  if (family === 6) return PRIVATE_ADDRESSES.check(value, 'ipv6');
   return false;
 }
 
@@ -102,26 +101,29 @@ export async function assertAllowedSmtpDestination(config: AppConfig, host: stri
   }
 }
 
-/**
- * The destination policy of the running server.
- *
- * The resolver receives the policy instead of the whole configuration, so a
- * test can state its own destination rules.
- */
-export interface SmtpDestinationPolicy {
-  /** True when the owner named the host in the allowlist. */
-  isAllowed(host: string): boolean;
-  /** True when the host may use a plaintext session. */
-  allowsPlaintext(host: string): boolean;
-  /** Refuses a destination the server must not reach. */
-  assertAllowed(host: string): Promise<void>;
-}
+/** A fresh numeric SMTP destination. Nodemailer must never resolve it again. */
+export async function pinSmtpDestination(config: AppConfig, hostname: string): Promise<string> {
+  const host = normalizeSmtpHost(hostname);
+  const allowed = isAllowedSmtpHost(config, host);
+  const refused = () => new MailError('This SMTP host is not allowed.', 'smtp_destination_not_allowed', 400);
+  const unresolved = () => new MailError('Could not resolve the SMTP host.', 'smtp_connection_failed', 502);
+  if (!host || host.includes('%')) throw unresolved();
+  if (!allowed && isPrivateSmtpHost(host)) throw refused();
+  if (net.isIP(host)) return host;
 
-/** The policy of the running server, built from its configuration. */
-export function createSmtpDestinationPolicy(config: AppConfig): SmtpDestinationPolicy {
-  return {
-    isAllowed: host => isAllowedSmtpHost(config, host),
-    allowsPlaintext: host => allowsPlaintextSmtp(config, host),
-    assertAllowed: host => assertAllowedSmtpDestination(config, host),
-  };
+  async function resolveFamily(family: 4 | 6): Promise<string[]> {
+    try {
+      return await dns.promises[`resolve${family}`](host);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENODATA') return [];
+      throw unresolved();
+    }
+  }
+  const [ipv4, ipv6] = await Promise.all([resolveFamily(4), resolveFamily(6)]);
+  if (ipv4.some(address => net.isIP(address) !== 4) ||
+      ipv6.some(address => net.isIP(address) !== 6 || address.includes('%'))) throw unresolved();
+  const addresses = [...ipv4, ...ipv6];
+  if (!addresses.length) throw unresolved();
+  if (!allowed && addresses.some(isPrivateSmtpAddress)) throw refused();
+  return addresses[0];
 }
