@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, Eye, EyeOff, RefreshCw, Send, Server, Trash2, UserCog } from 'lucide-react';
+import { AlertCircle, CheckCircle2, RefreshCw, Send, Server, Trash2, UserCog } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -12,6 +12,7 @@ import { useToast } from '@/hooks/use-toast';
 import { memberSmtp, type MemberSmtpDetails } from '@/lib/api/memberSmtp';
 import { actionFailureMessage } from '@/lib/api/http';
 import { smtpGuidance } from './smtpGuidance';
+import { SmtpPasswordField } from './SmtpPasswordField';
 
 interface MemberSmtpForm {
   host: string;
@@ -73,7 +74,6 @@ export function MemberSmtpCard() {
   const [form, setForm] = useState<MemberSmtpForm>(EMPTY_FORM);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState<'save' | 'delete' | 'test' | null>(null);
-  const [showPassword, setShowPassword] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -267,28 +267,15 @@ export function MemberSmtpCard() {
               </div>
 
               <div>
-                <Label htmlFor="member_smtp_pass">{t('settings.memberSmtp.passwordLabel')}</Label>
-                <div className="relative">
-                  <Input
-                    id="member_smtp_pass"
-                    type={showPassword ? 'text' : 'password'}
-                    // The browser must not fill the site login password into the SMTP app password.
-                    autoComplete="new-password"
-                    dir="ltr"
-                    placeholder={details?.hasPassword ? '••••••••••••••••' : ''}
-                    value={form.password}
-                    onChange={(event) => patch({ password: event.target.value })}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((visible) => !visible)}
-                    className="absolute inset-y-0 end-0 flex items-center pe-3 text-muted-foreground hover:text-foreground"
-                    aria-label={t('settings.memberSmtp.togglePassword')}
-                  >
-                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </button>
-                </div>
-                <p className="mt-1 text-xs text-muted-foreground">
+                <SmtpPasswordField
+                  id="member_smtp_pass"
+                  label={t('settings.memberSmtp.passwordLabel')}
+                  stored={details?.hasPassword === true}
+                  value={form.password}
+                  onChange={password => patch({ password })}
+                  describedBy="member_smtp_pass_help"
+                />
+                <p id="member_smtp_pass_help" className="mt-1 text-xs text-muted-foreground">
                   {details?.hasPassword
                     ? t('settings.memberSmtp.passwordStored')
                     : t('settings.memberSmtp.passwordRequired')}

@@ -86,6 +86,7 @@ export const settings = {
     smtpSecureLabel: 'Encrypted Connection (SSL/TLS)',
     smtpUserLabel: 'Username / Email',
     smtpPassLabel: 'App Password',
+    smtpPasswordSaved: 'Password saved',
     smtpFromLabel: 'Sender Email (From)',
     smtpSaveButton: 'Save SMTP Settings',
     smtpDeleteButton: 'Reset to Platform Default',
