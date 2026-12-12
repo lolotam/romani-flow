@@ -1,4 +1,6 @@
 // Settings Page
+import { mcpConnections } from './mcpConnections';
+
 export const settings = {
   title: 'الإعدادات',
   subtitle: 'إدارة إعدادات النظام والتكوينات',
@@ -19,8 +21,11 @@ export const settings = {
     positions: 'المناصب',
     documents: 'أنواع الوثائق',
     ministries: 'الوزارات',
-    backup: 'النسخ الاحتياطي'
+    backup: 'النسخ الاحتياطي',
+    mcp: 'اتصالات MCP'
   },
+
+  mcpConnections,
 
   // Email Settings
   whatsappReminders: {

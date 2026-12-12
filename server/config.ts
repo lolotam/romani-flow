@@ -2,6 +2,7 @@ import path from 'node:path';
 import { readPairingConfig, type PairingConfig } from './whatsapp/config.js';
 import { readExtractionConfig, type ExtractionConfig } from './extraction/config.js';
 import { readClientRedirectUris } from './mcp/clients.js';
+import { configuredAsProfile, findHostedProfile } from './mcp/profiles.js';
 
 /**
  * Central configuration for the API server.
@@ -84,6 +85,14 @@ export interface AppConfig {
   /** Allowed OAuth client ids, comma-separated in env. Empty disables MCP. */
   mcpAllowedClientIds: string[];
   mcpClientRedirectUris: ReadonlyMap<string, readonly string[]>;
+  /**
+   * The hosted profiles that may enroll themselves without a client id.
+   *
+   * The list is empty by default, so a legacy configuration can never open
+   * the registration without an id by accident. Only a profile Romani ships
+   * and that the deployment configured with its own callback may be listed.
+   */
+  mcpDcrClientIds: string[];
   /** Public base URL of this Romani deployment, used for metadata and upload handoff links. */
   publicBaseUrl: string;
   /** Secret used to sign MCP browser-handoff and confirmation state. Falls back to JWT secret. */
@@ -262,6 +271,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mcpResource: readString(env, 'ROMANI_MCP_RESOURCE', ''),
     mcpAllowedClientIds: readList(env, 'ROMANI_MCP_ALLOWED_CLIENT_IDS', []),
     mcpClientRedirectUris: readClientRedirectUris(readString(env, 'ROMANI_MCP_CLIENT_REDIRECT_URIS', '')),
+    mcpDcrClientIds: readList(env, 'ROMANI_MCP_DCR_CLIENT_IDS', []),
     publicBaseUrl: readString(env, 'ROMANI_PUBLIC_BASE_URL', ''),
     mcpActionSecret: readString(env, 'ROMANI_MCP_ACTION_SECRET', readString(env, 'JWT_SECRET', '')),
     mcpAuthMode: readMcpAuthMode(env),
@@ -327,6 +337,7 @@ export function validateConfig(config: AppConfig): void {
     Boolean(config.mcpIssuer) ||
     Boolean(config.mcpResource) ||
     config.mcpAllowedClientIds.length > 0 ||
+    config.mcpDcrClientIds.length > 0 ||
     Boolean(config.mcpAuthModeRaw);
   if (config.mcpEnabled) {
     if (!config.mcpIssuer) problems.push('ROMANI_MCP_ISSUER is required when MCP is enabled.');
@@ -388,6 +399,30 @@ export function validateConfig(config: AppConfig): void {
       problems.push('ROMANI_MCP_AUTH_MODE external is unavailable until authenticated account linking is supported.');
       if (!config.mcpJwksUri) {
         problems.push('ROMANI_MCP_JWKS_URI is required when ROMANI_MCP_AUTH_MODE is "external".');
+      }
+    }
+    // A registration without a client id is opened per profile, and only for
+    // a profile Romani ships with its own callback. Anything else would let a
+    // client pick its own identity.
+    for (const clientId of config.mcpDcrClientIds) {
+      const profile = findHostedProfile(clientId);
+      if (!profile) {
+        problems.push(
+          `ROMANI_MCP_DCR_CLIENT_IDS may only name a hosted profile Romani supports (${clientId} is unknown).`,
+        );
+        continue;
+      }
+      if (!config.mcpAllowedClientIds.includes(clientId)) {
+        problems.push(
+          `ROMANI_MCP_DCR_CLIENT_IDS names ${clientId}, which is not in ROMANI_MCP_ALLOWED_CLIENT_IDS.`,
+        );
+        continue;
+      }
+      const configured = config.mcpClientRedirectUris.get(clientId) ?? [];
+      if (!configuredAsProfile(clientId, configured)) {
+        problems.push(
+          `ROMANI_MCP_CLIENT_REDIRECT_URIS must map ${clientId} to exactly its hosted callback ${profile.redirectUris.join(', ')}.`,
+        );
       }
     }
     if (config.mcpActionSecret.length < 32) {

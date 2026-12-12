@@ -9,11 +9,13 @@ import { requireAuth, requireAdmin, requireRole, tenantOf } from './middleware/a
 import { asyncHandler, errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { createAuthRouter } from './routes/auth.js';
 import { createMcpRouter } from './mcp/router.js';
+import { createMcpDiscoveryRouter } from './mcp/discovery.js';
 import { createMcpUploadHandoffRouter } from './mcp/uploadRoutes.js';
 import { createBackupRouter } from './routes/backup.js';
 import { createDocumentsRouter } from './routes/documents.js';
 import { createEmailRouter } from './routes/email.js';
 import { createMemberSmtpRouter } from './routes/memberSmtp.js';
+import { createMcpConnectionsRouter } from './routes/mcpConnections.js';
 import { createNotificationSenderRouter } from './routes/notificationSender.js';
 import { createFilesRouter } from './routes/files.js';
 import { createHealthRouter, createRootHealthRouter } from './routes/health.js';
@@ -137,6 +139,12 @@ export function createApp(deps: AppDependencies): Express {
     app.use('/api/mcp/upload-handoff', createMcpUploadHandoffRouter(config, db, documents));
   }
 
+  // The discovery documents of the connector. They answer before the static
+  // files and the page of the application, so a client never reads the page
+  // of the SPA instead of a document, and never finds a document while the
+  // connector is off.
+  app.use(createMcpDiscoveryRouter(config));
+
   const authenticated = requireAuth(config, db);
   const signedIn = requireAuth(config, db);
 
@@ -173,6 +181,20 @@ export function createApp(deps: AppDependencies): Express {
   app.use('/api/files', authenticated, createFilesRouter(config, db, storage, documents));
   app.use('/api/email', authenticated, createEmailRouter(config, db, mailer, cron, storage));
   app.use('/api/me/smtp', authenticated, createMemberSmtpRouter(config, db, mailer));
+  // The grant history of the assistants belongs to the session of the
+  // application. It is mounted beside the other account routes and outside
+  // the bearer of the MCP endpoint.
+  app.use(
+    '/api/me/mcp-connections',
+    (_req, res, next) => {
+      // The history of an account is private, also when the request is
+      // refused: a refusal must not be cached either.
+      res.setHeader('Cache-Control', 'private, no-store');
+      next();
+    },
+    authenticated,
+    createMcpConnectionsRouter(config, db),
+  );
   app.use('/api/workspace/notification-sender', authenticated, createNotificationSenderRouter(db));
   app.use('/api/runtime', authenticated, requireAdmin, createRuntimeRouter());
   app.use('/api/backup', authenticated, createBackupRouter(db, documents, reminders, config.whatsapp.instance));

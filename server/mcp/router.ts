@@ -42,6 +42,15 @@ export function createMcpRouter(deps: McpDeps): Router {
     localIssuer ? { localPublicKey: localIssuer.publicKey } : undefined,
   );
 
+  /**
+   * The challenge of the transport.
+   *
+   * It names the canonical discovery document of this resource, so a client
+   * finds the metadata of the server it just reached.
+   */
+  const challenge = (error?: string): string =>
+    `Bearer${error ? ` error="${error}",` : ''} resource_metadata="${runtime.resourceMetadataUrl}"`;
+
   // The metadata of the protected resource. It names the one issuer that is
   // allowed to mint a token for this resource.
   router.get('/.well-known/oauth-protected-resource', (_req, res) => {
@@ -123,15 +132,19 @@ export function createMcpRouter(deps: McpDeps): Router {
     );
   });
 
+  // The transport is stateless: it answers a request with POST and offers
+  // no stream of its own, so a GET is refused instead of hanging.
+  router.get('/', (_req, res) => {
+    res.setHeader('Allow', 'POST');
+    res.status(405).json({ error: 'method_not_allowed' });
+  });
+
   // The MCP endpoint. Every request carries an access token, and the token
   // names the identity that is linked to a Romani account.
   router.post('/', express.json({ limit: '1mb' }), asyncHandler(async (req, res) => {
     const auth = req.headers.authorization;
     if (!auth?.startsWith('Bearer ')) {
-      res.setHeader(
-        'WWW-Authenticate',
-        `Bearer resource_metadata="${runtime.publicBaseUrl}/api/mcp/.well-known/oauth-protected-resource"`,
-      );
+      res.setHeader('WWW-Authenticate', challenge());
       res.status(401).json({ error: 'unauthorized' });
       return;
     }
@@ -142,11 +155,9 @@ export function createMcpRouter(deps: McpDeps): Router {
       verified = await verify(token);
     } catch (error) {
       const failure = error as McpAuthError;
-      res.setHeader(
-        'WWW-Authenticate',
-        `Bearer resource_metadata="${runtime.publicBaseUrl}/api/mcp/.well-known/oauth-protected-resource"`,
-      );
-      res.status(failure.status || 401).json({ error: failure.code || 'unauthorized' });
+      const status = failure.status || 401;
+      res.setHeader('WWW-Authenticate', status === 401 ? challenge('invalid_token') : challenge());
+      res.status(status).json({ error: failure.code || 'unauthorized' });
       return;
     }
 
@@ -155,7 +166,16 @@ export function createMcpRouter(deps: McpDeps): Router {
       principal = resolvePrincipal(db, verified.identity);
     } catch (error) {
       const failure = error as { status?: number; code?: string };
-      res.status(failure?.status || 403).json({ error: failure?.code || 'mcp_link_required' });
+      const status = failure?.status || 403;
+      // A grant that is gone, revoked or replaced cannot authorize a call,
+      // even when its token is still a valid one. The client is told to ask
+      // for a fresh consent.
+      if (status === 401) {
+        res.setHeader('WWW-Authenticate', challenge('invalid_token'));
+        res.status(401).json({ error: failure?.code || 'mcp_invalid_token' });
+        return;
+      }
+      res.status(status).json({ error: failure?.code || 'mcp_link_required' });
       return;
     }
 

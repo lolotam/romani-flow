@@ -66,7 +66,8 @@ export async function link(f, options = {}) {
   const consent = await f.request(
     `/api/mcp/oauth/authorize?response_type=code&client_id=${encodeURIComponent(clientId)}` +
       `&redirect_uri=${encodeURIComponent(redirectUri)}&state=synthetic-state` +
-      `&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256&scope=${encodeURIComponent(scope)}`,
+      `&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256&scope=${encodeURIComponent(scope)}` +
+      `&resource=${encodeURIComponent(`${f.base}/api/mcp`)}`,
     { user: account },
   );
   assertStatus(consent, 200, 'The consent page is rendered.');
@@ -102,6 +103,7 @@ export async function link(f, options = {}) {
       code_verifier: VERIFIER,
       client_id: clientId,
       redirect_uri: redirectUri,
+      resource: `${f.base}/api/mcp`,
     }),
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     user: null,
