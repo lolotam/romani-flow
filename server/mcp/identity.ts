@@ -97,7 +97,10 @@ export function resolvePrincipal(db: Db, identity: McpIdentity): McpPrincipal {
   }
   const link = getActiveLink(db, identity);
   if (!link) {
-    throw Object.assign(new Error('MCP identity link not found.'), { status: 403, code: 'mcp_link_required' });
+    // A token whose grant was revoked, replaced or removed cannot authorize
+    // anything. The transport answers it as an invalid token, so the client
+    // asks for a fresh consent instead of retrying the same token.
+    throw Object.assign(new Error('MCP identity link not found.'), { status: 401, code: 'mcp_invalid_token' });
   }
   const user = findAdminById(db, link.account_id);
   if (!user || !user.is_active) {

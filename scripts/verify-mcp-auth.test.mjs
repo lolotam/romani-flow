@@ -45,7 +45,10 @@ test('the metadata names the one issuer that may mint a token', () =>
     assert.equal(server.json.issuer, `${f.base}/api/mcp/oauth`);
     assert.equal(server.json.token_endpoint, `${f.base}/api/mcp/oauth/token`);
     assert.equal(server.json.jwks_uri, `${f.base}/api/mcp/oauth/jwks`);
-    assert.equal(server.json.registration_endpoint, `${f.base}/api/mcp/oauth/register`);
+    // The registration endpoint is published only when the deployment opened
+    // a registration without a client id. That flow is off by default, so the
+    // metadata does not offer it.
+    assert.equal(Object.hasOwn(server.json, 'registration_endpoint'), false);
 
     const jwks = await f.request('/api/mcp/oauth/jwks', { user: null });
     assert.equal(jwks.status, 200);
@@ -68,7 +71,8 @@ test('a redirect URI that is not registered is refused', () =>
       const consent = await f.request(
         `/api/mcp/oauth/authorize?response_type=code&client_id=${CLIENT_ID}` +
           `&redirect_uri=${encodeURIComponent(redirectUri)}&state=s` +
-          `&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256`,
+          `&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256` +
+          `&resource=${encodeURIComponent(`${f.base}/api/mcp`)}`,
       );
       assert.equal(consent.status, 400, redirectUri);
       assert.match(consent.text, /not registered/i);
@@ -114,7 +118,8 @@ test('the approval form needs the proof of the page and the origin of the site',
     });
     const consent = await f.request(
       `/api/mcp/oauth/authorize?response_type=code&client_id=${CLIENT_ID}` +
-        `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256`,
+        `&redirect_uri=${encodeURIComponent(REDIRECT_URI)}&code_challenge=${encodeURIComponent(CHALLENGE)}&code_challenge_method=S256` +
+        `&resource=${encodeURIComponent(`${f.base}/api/mcp`)}`,
     );
     const fields = fieldsOf(consent.text);
 
@@ -165,7 +170,10 @@ test('a token is refused without a link, and the revocation of the link takes ef
 
     const after = await callTool(f, token, 'list_documents', {});
     assert.ok(after.error, 'The revoked token is refused by the endpoint.');
-    assert.match(String(after.error.message), /mcp_link_required/);
+    // A grant that was revoked cannot authorize a call, even while its token
+    // is still a valid one: the endpoint answers with an invalid token.
+    assert.equal(after.error.code, 401);
+    assert.match(String(after.error.message), /mcp_invalid_token/);
 
     const replacement = await link(f);
     assert.equal(replacement.scope, 'documents.read whatsapp.read');
@@ -213,6 +221,7 @@ test('the code of an approval is used once', () =>
         code_verifier: VERIFIER,
         client_id: clientId,
         redirect_uri: redirectUri,
+        resource: `${f.base}/api/mcp`,
       }),
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       user: null,
@@ -233,6 +242,7 @@ test('a code of another client or another redirect URI is refused', () =>
         code_verifier: VERIFIER,
         client_id: OTHER_CLIENT_ID,
         redirect_uri: REDIRECT_URI,
+        resource: `${f.base}/api/mcp`,
       }),
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       user: null,

@@ -14,7 +14,7 @@ import { api, endpoints } from '@/lib/api';
 import { Layout } from '@/components/Layout';
 import { useAuth } from '@/hooks/useAuth';
 import { canEdit, isOwner } from '@/lib/permissions';
-import { Mail, Moon, Building2, FileText, UserCog, Shield, Database, QrCode, FileScan } from 'lucide-react';
+import { Mail, Moon, Building2, FileText, UserCog, Shield, Database, QrCode, FileScan, Plug } from 'lucide-react';
 
 import type { Company, DocumentType, Ministry, Position } from '@/components/settings/types';
 import EmailSettingsComponent from '@/components/settings/EmailSettings';
@@ -27,6 +27,7 @@ import BackupSettings from '@/components/settings/BackupSettings';
 import WhatsAppPairingSettings from '@/components/settings/WhatsAppPairingSettings';
 import WhatsAppSettings from '@/components/settings/WhatsAppSettings';
 import { DocumentExtractionSettings } from '@/components/settings/DocumentExtractionSettings';
+import McpConnectionsSettings from '@/components/settings/McpConnectionsSettings';
 
 export default function Settings() {
   const { t, isRTL } = useLanguage();
@@ -42,6 +43,9 @@ export default function Settings() {
       { id: 'email', label: t('settings.tabs.email'), icon: Mail, visible: owner },
       { id: 'whatsapp', label: t('settings.tabs.whatsapp'), icon: QrCode, visible: showWhatsApp },
       { id: 'extraction', label: t('extraction.title'), icon: FileScan, visible: owner },
+      // The connections of the assistants are readable by every role: a member
+      // sees its own links, an owner sees the workspace.
+      { id: 'mcp', label: t('settings.tabs.mcp'), icon: Plug, visible: true },
     ] },
     { label: t('settings.navigation.catalogs'), sections: [
       { id: 'companies', label: t('settings.tabs.companies'), icon: Building2, visible: true },
@@ -291,6 +295,10 @@ export default function Settings() {
             {showWhatsApp && <TabsContent value="whatsapp" className="space-y-5"><WhatsAppPairingSettings onDisconnectSettled={refreshWhatsAppSettings} /><WhatsAppSettings refreshKey={whatsappRefreshKey} /></TabsContent>}
 
             {owner && <TabsContent value="extraction"><DocumentExtractionSettings /></TabsContent>}
+
+            <TabsContent value="mcp">
+              <McpConnectionsSettings />
+            </TabsContent>
 
             <TabsContent value="appearance">
               <AppearanceSettings darkMode={theme === 'dark'} onToggleDarkMode={toggleDarkMode} />

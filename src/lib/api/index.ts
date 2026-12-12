@@ -2,6 +2,8 @@ export { api, ApiClient } from './client';
 export { QueryBuilder } from './queryBuilder';
 export { endpoints, missingAttachments, rejectedSettings } from './endpoints';
 export { onUnauthorized, ApiRequestError } from './http';
+export { fetchMcpConnections } from './mcpConnections';
+export type { McpConnectionRow, McpConnectionsPayload, McpConnectionsSetup } from './mcpConnections';
 export type { ApiEnvelope, ApiErrorPayload } from './http';
 export type {
   ApiResult,

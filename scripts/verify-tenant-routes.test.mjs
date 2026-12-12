@@ -47,6 +47,8 @@ const PROBES = {
   '/api/whatsapp': () => ['/api/whatsapp/recipients', '/api/whatsapp/log', ['/api/whatsapp/status', 503]],
   // The relay of the caller and the members of the caller's own workspace.
   '/api/me/smtp': () => ['/api/me/smtp'],
+  // The grant history of the assistants of the caller's own workspace.
+  '/api/me/mcp-connections': () => ['/api/me/mcp-connections'],
   '/api/workspace/notification-sender': () => ['/api/workspace/notification-sender'],
 };
 

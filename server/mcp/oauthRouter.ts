@@ -1,4 +1,4 @@
-import { Router, type Request } from 'express';
+import { Router, type Request, type Response } from 'express';
 import express from 'express';
 import type { Db } from '../db/connection.js';
 import type { AppConfig } from '../config.js';
@@ -6,14 +6,26 @@ import { asyncHandler } from '../middleware/errorHandler.js';
 import { readSession, sessionToken } from '../middleware/auth.js';
 import { findAdminById } from '../repositories/adminUsers.js';
 import { getMcpRuntimeConfig, mcpAuthorizationServerMetadata } from './config.js';
-import { getOAuthClient, isRegisteredRedirect, registerOAuthClient, validateRedirectUri } from './clients.js';
+import { getOAuthClient } from './clients.js';
 import { MCP_CSRF_COOKIE, isSameOrigin, issueCsrfToken, sessionFingerprint, verifyCsrfToken } from './csrf.js';
 import { randomToken, sha256 } from './crypto.js';
-import { parseScopes, revokeLinks, upsertLink } from './identity.js';
+import { parseScopes } from './identity.js';
 import { isWorkspaceSuspended } from '../repositories/workspaces.js';
 import { atomic } from '../notifications/whatsapp/repository.js';
+import { clientLabelKey } from './connections.js';
 import type { McpLocalIssuer } from './localIssuer.js';
 import { errorPage, escapeHtml, page } from './html.js';
+import {
+  CODE_CHALLENGE_PATTERN,
+  isApprovedRedirect,
+  isBoundedState,
+  issuerRedirect,
+  single,
+  workspaceName,
+  type LinkStateRow,
+} from './oauthParams.js';
+import { createRegistrationHandler, registrationBody } from './oauthRegistration.js';
+import { createTokenHandler } from './oauthToken.js';
 
 /**
  * The authorization server of Romani.
@@ -25,25 +37,14 @@ import { errorPage, escapeHtml, page } from './html.js';
  * a redirect URI only when it is registered for that client, and it matches it
  * exactly. The token endpoint checks the registration again, so a redirect URI
  * that was removed after the approval cannot be used to fetch a token.
+ *
+ * The resource of the deployment and its issuer belong together: the
+ * authorization request and the token exchange both carry the canonical
+ * resource, and every answer of the authorization endpoint names the issuer.
  */
 
 const LINK_STATE_TTL_MS = 10 * 60 * 1000;
 const AUTH_CODE_TTL_MS = 5 * 60 * 1000;
-
-interface LinkStateRow {
-  state: string;
-  workspace_id: string;
-  account_id: string;
-  code_challenge: string;
-  nonce: string;
-  scopes_json: string;
-  session_hash: string;
-  issuer: string;
-  client_id: string;
-  redirect_uri: string;
-  expires_at: string;
-  created_at: string;
-}
 
 /** The session of the request, together with the token that binds a form to it. */
 function sessionOf(config: AppConfig, req: Request): { id: string; token: string } | null {
@@ -98,63 +99,12 @@ export function createMcpOAuthRouter(
     res.json(issuer.jwks());
   });
 
-  function isApprovedRedirect(clientId: string, redirectUri: string): boolean {
-    return runtime.clientRedirectUris.get(clientId)?.includes(redirectUri) === true &&
-      isRegisteredRedirect(db, clientId, redirectUri);
-  }
-
-  router.post('/register', express.json({ limit: '32kb' }), (req, res) => {
+  router.post('/register', registrationBody, (req, res) => {
     if (!issuer) {
       res.status(404).json({ error: 'not_found' });
       return;
     }
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const clientId = typeof body.client_id === 'string' ? body.client_id.trim() : '';
-    const clientName = typeof body.client_name === 'string' ? body.client_name.trim() : null;
-    const approvedUris = runtime.clientRedirectUris.get(clientId);
-    if (!approvedUris) {
-      res.status(400).json({
-        error: 'invalid_client_metadata',
-        error_description: 'The client id is not allowed.',
-      });
-      return;
-    }
-    const rawUris = Array.isArray(body.redirect_uris) ? body.redirect_uris : [];
-    const redirectUris: string[] = [];
-    for (const raw of rawUris) {
-      const uri = validateRedirectUri(raw);
-      if (!uri) {
-        res.status(400).json({
-          error: 'invalid_redirect_uri',
-          error_description: 'A redirect URI is not a valid absolute URI.',
-        });
-        return;
-      }
-      if (!redirectUris.includes(uri)) redirectUris.push(uri);
-    }
-    if (redirectUris.length !== approvedUris.length || !redirectUris.every((uri) => approvedUris.includes(uri))) {
-      res.status(400).json({
-        error: 'invalid_redirect_uri',
-        error_description: 'The redirect URIs must match the configured client registration.',
-      });
-      return;
-    }
-
-    const client = registerOAuthClient(db, { clientId, clientName, redirectUris });
-    if (client.revoked_at || client.redirect_uris.length !== approvedUris.length ||
-        !client.redirect_uris.every((uri) => approvedUris.includes(uri))) {
-      res.status(409).json({ error: 'invalid_client_metadata' });
-      return;
-    }
-    res.status(201).json({
-      client_id: client.client_id,
-      client_name: client.client_name,
-      redirect_uris: client.redirect_uris,
-      token_endpoint_auth_method: 'none',
-      grant_types: ['authorization_code'],
-      response_types: ['code'],
-      code_challenge_methods_supported: ['S256'],
-    });
+    createRegistrationHandler(db, runtime)(req, res);
   });
 
   // The consent page of a link request.
@@ -164,19 +114,14 @@ export function createMcpOAuthRouter(
       return;
     }
     const query = req.query;
-    const clientId = typeof query.client_id === 'string' ? query.client_id : '';
-    const redirectUri = typeof query.redirect_uri === 'string' ? query.redirect_uri : '';
-    const state = typeof query.state === 'string' ? query.state : '';
-    const codeChallenge = typeof query.code_challenge === 'string' ? query.code_challenge : '';
-    const codeChallengeMethod =
-      typeof query.code_challenge_method === 'string' ? query.code_challenge_method : '';
-    const responseType = typeof query.response_type === 'string' ? query.response_type : 'code';
-    const scopeText = typeof query.scope === 'string' ? query.scope : '';
 
     const refuse = (title: string, message: string) =>
       res.status(400).type('html').send(errorPage(title, message));
 
-    if (responseType !== 'code') return refuse('Link refused', 'Only the authorization code flow is supported.');
+    const clientId = single(query.client_id) ?? '';
+    const redirectUri = single(query.redirect_uri) ?? '';
+
+    // The destination has to be proven before anything is sent to it.
     if (!runtime.allowedClientIds.includes(clientId)) {
       return refuse('Link refused', 'This client is not allowed to use this connector.');
     }
@@ -184,11 +129,41 @@ export function createMcpOAuthRouter(
     if (!client || client.revoked_at) {
       return refuse('Link refused', 'This client did not register with this connector.');
     }
-    if (!isApprovedRedirect(clientId, redirectUri)) {
+    if (!isApprovedRedirect(db, runtime, clientId, redirectUri)) {
       return refuse('Link refused', 'This redirect URI is not registered for this client.');
     }
-    if (codeChallengeMethod !== 'S256' || !/^[A-Za-z0-9_-]{43,128}$/.test(codeChallenge)) {
-      return refuse('Link refused', 'The link request needs a PKCE challenge with the S256 method.');
+
+    // From here on the destination is trusted, so a refusal travels to the
+    // client instead of a page that the assistant cannot read.
+    const state = single(query.state);
+    const stateBounded = state === null || isBoundedState(state);
+    const refuseAtClient = (error: string, description: string) => {
+      issuerRedirect(res, redirectUri, {
+        error,
+        error_description: description,
+        iss: runtime.issuer,
+        state: stateBounded ? (state ?? undefined) : undefined,
+      });
+    };
+
+    if (single(query.response_type) !== 'code') {
+      return refuseAtClient('unsupported_response_type', 'Only the authorization code flow is supported.');
+    }
+    if (single(query.resource) !== runtime.resource) {
+      return refuseAtClient('invalid_target', 'The request does not name the resource of this server.');
+    }
+    const codeChallenge = single(query.code_challenge) ?? '';
+    if (single(query.code_challenge_method) !== 'S256' || !CODE_CHALLENGE_PATTERN.test(codeChallenge)) {
+      return refuseAtClient('invalid_request', 'The link request needs a PKCE challenge with the S256 method.');
+    }
+    if (!stateBounded) {
+      return refuseAtClient('invalid_request', 'The state of the link request is not valid.');
+    }
+    const scopeText = single(query.scope) ?? '';
+    const requested = scopeText.trim().split(/\s+/).filter(Boolean);
+    const scopes = parseScopes(requested.length > 0 ? scopeText : 'documents.read');
+    if (requested.some((scope) => !scopes.some((approved) => approved === scope))) {
+      return refuseAtClient('invalid_scope', 'The request includes an unsupported scope.');
     }
 
     const session = sessionOf(config, req);
@@ -199,20 +174,15 @@ export function createMcpOAuthRouter(
       return;
     }
 
-    const requested = scopeText.trim().split(/\s+/).filter(Boolean);
-    const scopes = parseScopes(requested.length > 0 ? scopeText : 'documents.read');
-    if (requested.some((scope) => !scopes.some((approved) => approved === scope))) {
-      return refuse('Link refused', 'The request includes an unsupported scope.');
-    }
-
-    const linkState = randomToken(24);
-    const now = new Date();
-    const expiresAt = new Date(now.getTime() + LINK_STATE_TTL_MS).toISOString();
     const account = findAdminById(db, session.id);
     if (!account?.is_active || isWorkspaceSuspended(db, account.workspace_id)) {
       res.status(403).type('html').send(errorPage('Link refused', 'The account is not part of a workspace.'));
       return;
     }
+
+    const linkState = randomToken(24);
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + LINK_STATE_TTL_MS).toISOString();
     db.prepare(
       `INSERT INTO mcp_link_states (state, workspace_id, account_id, code_challenge, nonce, scopes_json, session_hash, issuer, client_id, redirect_uri, expires_at, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -221,7 +191,7 @@ export function createMcpOAuthRouter(
       account.workspace_id,
       session.id,
       codeChallenge,
-      state,
+      state ?? '',
       JSON.stringify(scopes),
       sessionFingerprint(session.token),
       runtime.issuer,
@@ -240,21 +210,80 @@ export function createMcpOAuthRouter(
       path: '/',
     });
 
+    const label = clientLabelKey(db, runtime, clientId);
+    const callbackHost = new URL(redirectUri).host;
     res.type('html').send(
       page(
         'Link Romani MCP',
         `<h1>Link the assistant to Romani</h1>
-         <p>Signed in as <strong>${escapeHtml(session.id)}</strong>. This allows the selected assistant to use the approved Romani tools for this workspace.</p>
-         <p>Client: <code>${escapeHtml(clientId)}</code></p>
-         <p>Scopes: <code>${escapeHtml(scopes.join(' '))}</code></p>
+         <p>This allows the selected assistant to use the approved Romani tools for this workspace.</p>
+         <p>Client: <code>${escapeHtml(label)}</code></p>
+         <p>Callback: <code>${escapeHtml(callbackHost)}</code></p>
+         <p>Permissions: <code>${escapeHtml(scopes.join(' '))}</code></p>
+         <p>Account: <strong>${escapeHtml(account.name)}</strong></p>
+         <p>Workspace: <strong>${escapeHtml(workspaceName(db, account.workspace_id))}</strong></p>
          <form method="post" action="/api/mcp/oauth/authorize/confirm">
            <input type="hidden" name="link_state" value="${escapeHtml(linkState)}" />
            <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}" />
            <button type="submit">Approve the link</button>
+         </form>
+         <form method="post" action="/api/mcp/oauth/authorize/decline">
+           <input type="hidden" name="link_state" value="${escapeHtml(linkState)}" />
+           <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}" />
+           <button type="submit" name="decision" value="decline">Decline the link</button>
          </form>`,
       ),
     );
   });
+
+  /**
+   * The shared proof of a consent decision.
+   *
+   * Both the approval and the refusal need the session of the request, the
+   * origin of the site and the proof of the page. Without them the request is
+   * refused locally, and nothing is sent to an unproven destination.
+   */
+  function provenConsent(
+    req: Request,
+    res: Response,
+  ): { session: { id: string; token: string }; linkState: string } | null {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const linkState = typeof body.link_state === 'string' ? body.link_state : '';
+
+    const session = sessionOf(config, req);
+    if (!session) {
+      res.status(401).type('html').send(errorPage('Sign in required', 'Sign in to Romani to answer the link request.'));
+      return null;
+    }
+    if (!isSameOrigin(req.headers.origin, req.headers.host)) {
+      res.status(403).type('html').send(errorPage('Request refused', 'The request did not come from this Romani installation.'));
+      return null;
+    }
+    if (!formIsProven(config, req, session.id, session.token)) {
+      res.status(403).type('html').send(errorPage('Request refused', 'The approval form is no longer valid. Open the link again.'));
+      return null;
+    }
+    return { session, linkState };
+  }
+
+  /**
+   * The row of a link request that belongs to the session of the request.
+   *
+   * A request of another account and a request that was already answered are
+   * refused, and the refusal only travels to the client when the destination
+   * of the request is still registered.
+   */
+  function consentRow(
+    linkState: string,
+    session: { id: string; token: string },
+  ): LinkStateRow | null {
+    const row = db.prepare(`SELECT * FROM mcp_link_states WHERE state = ?`).get(linkState) as
+      | LinkStateRow
+      | undefined;
+    if (!row) return null;
+    if (row.account_id !== session.id || row.session_hash !== sessionFingerprint(session.token)) return null;
+    return row;
+  }
 
   // The approval of a link request.
   router.post(
@@ -265,42 +294,38 @@ export function createMcpOAuthRouter(
         res.status(404).type('html').send(errorPage('Not found', 'This server does not issue tokens.'));
         return;
       }
-      const body = (req.body ?? {}) as Record<string, unknown>;
-      const linkState = typeof body.link_state === 'string' ? body.link_state : '';
+      const proven = provenConsent(req, res);
+      if (!proven) return;
+      const { session, linkState } = proven;
 
-      const session = sessionOf(config, req);
-      if (!session) {
-        res.status(401).type('html').send(errorPage('Sign in required', 'Sign in to Romani to approve the link.'));
-        return;
-      }
-      if (!isSameOrigin(req.headers.origin, req.headers.host)) {
-        res.status(403).type('html').send(errorPage('Request refused', 'The request did not come from this Romani installation.'));
-        return;
-      }
-      if (!formIsProven(config, req, session.id, session.token)) {
-        res.status(403).type('html').send(errorPage('Request refused', 'The approval form is no longer valid. Open the link again.'));
-        return;
-      }
-
-      const row = db.prepare(`SELECT * FROM mcp_link_states WHERE state = ?`).get(linkState) as
-        | LinkStateRow
-        | undefined;
+      const row = consentRow(linkState, session);
       if (!row) {
         res.status(404).type('html').send(errorPage('Link refused', 'This link request is not known.'));
         return;
       }
-      if (row.account_id !== session.id || row.session_hash !== sessionFingerprint(session.token)) {
-        res.status(403).type('html').send(errorPage('Link refused', 'This link request belongs to another account.'));
-        return;
-      }
-      if (new Date(row.expires_at).getTime() <= Date.now()) {
-        res.status(410).type('html').send(errorPage('Link refused', 'This link request has expired.'));
-        return;
-      }
       // The registration is checked again at the approval, so a redirect URI
       // that was removed in the meantime is not used.
-      if (!isApprovedRedirect(row.client_id, row.redirect_uri)) {
+      if (!isApprovedRedirect(db, runtime, row.client_id, row.redirect_uri)) {
         res.status(400).type('html').send(errorPage('Link refused', 'This redirect URI is not registered for this client.'));
+        return;
+      }
+      // The destination is proven, so a refusal travels to the client.
+      if (new Date(row.expires_at).getTime() <= Date.now()) {
+        issuerRedirect(res, row.redirect_uri, {
+          error: 'expired_request',
+          error_description: 'The link request has expired.',
+          iss: runtime.issuer,
+          state: row.nonce || undefined,
+        });
+        return;
+      }
+      if (row.issuer !== runtime.issuer) {
+        issuerRedirect(res, row.redirect_uri, {
+          error: 'invalid_request',
+          error_description: 'The link request belongs to another issuer.',
+          iss: runtime.issuer,
+          state: row.nonce || undefined,
+        });
         return;
       }
 
@@ -324,100 +349,65 @@ export function createMcpOAuthRouter(
         return;
       }
 
-      const redirect = new URL(row.redirect_uri);
-      redirect.searchParams.set('code', code);
-      if (row.nonce) redirect.searchParams.set('state', row.nonce);
-      res.redirect(302, redirect.toString());
+      issuerRedirect(res, row.redirect_uri, {
+        code,
+        iss: runtime.issuer,
+        state: row.nonce || undefined,
+      });
+    }),
+  );
+
+  // The refusal of a link request. It consumes the request like the approval
+  // does, so it cannot be answered a second time.
+  router.post(
+    '/authorize/decline',
+    express.urlencoded({ extended: false }),
+    asyncHandler(async (req, res) => {
+      if (!issuer) {
+        res.status(404).type('html').send(errorPage('Not found', 'This server does not issue tokens.'));
+        return;
+      }
+      const proven = provenConsent(req, res);
+      if (!proven) return;
+      const { session, linkState } = proven;
+
+      const row = consentRow(linkState, session);
+      if (!row) {
+        res.status(404).type('html').send(errorPage('Link refused', 'This link request is not known.'));
+        return;
+      }
+      if (!isApprovedRedirect(db, runtime, row.client_id, row.redirect_uri)) {
+        res.status(400).type('html').send(errorPage('Link refused', 'This redirect URI is not registered for this client.'));
+        return;
+      }
+      const consumed = atomic(db, () =>
+        Number(db.prepare('DELETE FROM mcp_link_states WHERE state = ?').run(linkState).changes) === 1,
+      );
+      if (!consumed) {
+        res.status(404).type('html').send(errorPage('Link refused', 'This link request is no longer available.'));
+        return;
+      }
+      issuerRedirect(res, row.redirect_uri, {
+        error: 'access_denied',
+        error_description: 'The link request was declined.',
+        iss: runtime.issuer,
+        state: row.nonce || undefined,
+      });
     }),
   );
 
   // The token endpoint.
-  router.post('/token', express.urlencoded({ extended: false }), asyncHandler(async (req, res) => {
-    if (!issuer) {
-      res.status(404).json({ error: 'not_found' });
-      return;
-    }
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const grantType = typeof body.grant_type === 'string' ? body.grant_type : '';
-    const code = typeof body.code === 'string' ? body.code : '';
-    const codeVerifier = typeof body.code_verifier === 'string' ? body.code_verifier : '';
-    const clientId = typeof body.client_id === 'string' ? body.client_id : '';
-    const redirectUri = typeof body.redirect_uri === 'string' ? body.redirect_uri : '';
-
-    if (grantType !== 'authorization_code') {
-      res.status(400).json({ error: 'unsupported_grant_type' });
-      return;
-    }
-    const row = db.prepare(`SELECT * FROM mcp_auth_codes WHERE code_hash = ?`).get(sha256(code)) as
-      | {
-          workspace_id: string;
-          account_id: string;
-          client_id: string;
-          redirect_uri: string;
-          code_challenge: string;
-          scopes_json: string;
-          subject: string;
-          issuer: string;
-          expires_at: string;
-          used_at: string | null;
-        }
-      | undefined;
-    if (!row || row.used_at) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-    if (new Date(row.expires_at).getTime() <= Date.now()) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-    if (row.client_id !== clientId || row.redirect_uri !== redirectUri) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-    // The registration is honoured at the token endpoint as well.
-    if (!isApprovedRedirect(clientId, redirectUri)) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-    if (sha256(codeVerifier) !== row.code_challenge) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-
-    const account = findAdminById(db, row.account_id);
-    if (!account?.is_active || account.workspace_id !== row.workspace_id ||
-        isWorkspaceSuspended(db, row.workspace_id)) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-    const scopes = parseScopes((JSON.parse(row.scopes_json) as string[]).join(' '));
-    const scope = { workspaceId: row.workspace_id, accountId: row.account_id };
-    const exchanged = atomic(db, () => {
-      const claim = db.prepare(`UPDATE mcp_auth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL`)
-        .run(new Date().toISOString(), sha256(code));
-      if (Number(claim.changes) !== 1) return false;
-      revokeLinks(db, scope, { clientId });
-      upsertLink(db, scope, { issuer: runtime.issuer, subject: row.subject, clientId, scopes });
-      return true;
-    });
-    if (!exchanged) {
-      res.status(400).json({ error: 'invalid_grant' });
-      return;
-    }
-
-    const accessToken = await issuer.signAccessToken({
-      subject: row.subject,
-      clientId: row.client_id,
-      scopes,
-      resource: runtime.resource,
-    });
-    res.json({
-      access_token: accessToken,
-      token_type: 'Bearer',
-      expires_in: 900,
-      scope: scopes.join(' '),
-    });
-  }));
+  router.post(
+    '/token',
+    express.urlencoded({ extended: false }),
+    asyncHandler(async (req, res) => {
+      if (!issuer) {
+        res.status(404).json({ error: 'not_found' });
+        return;
+      }
+      await createTokenHandler(db, runtime, issuer)(req, res);
+    }),
+  );
 
   return router;
 }

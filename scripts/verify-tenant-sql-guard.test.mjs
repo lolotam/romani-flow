@@ -107,9 +107,9 @@ const ALLOWED = [
     reason: 'The state of a link request is a secret of 24 bytes that the server generated; it is bound to the account and the workspace of the request.' },
   { file: 'server/mcp/oauthRouter.ts', statement: 'DELETE FROM mcp_link_states WHERE state = ?',
     reason: 'The state of a link request is a secret of 24 bytes that the server generated; the request owns it.' },
-  { file: 'server/mcp/oauthRouter.ts', statement: 'SELECT * FROM mcp_auth_codes WHERE code_hash = ?',
+  { file: 'server/mcp/oauthToken.ts', statement: 'SELECT * FROM mcp_auth_codes WHERE code_hash = ?',
     reason: 'The authorization code is a secret of 32 bytes; only its hash is stored, and the code is used once.' },
-  { file: 'server/mcp/oauthRouter.ts', statement: 'UPDATE mcp_auth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL',
+  { file: 'server/mcp/oauthToken.ts', statement: 'UPDATE mcp_auth_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL',
     reason: 'The authorization code is a secret of 32 bytes; only its hash is stored, and the code is used once.' },
 ];
 
