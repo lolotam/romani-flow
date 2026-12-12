@@ -138,6 +138,44 @@ async function openMcpSection(page, viewport) {
   }
 }
 
+async function verifyReferenceLists(page, { language, mobile = false, editable }) {
+  const [section, ...names] = language === 'ar'
+    ? ['القوائم المرجعية', 'الشركات', 'المناصب', 'الوزارات', 'أنواع الوثائق']
+    : ['Reference lists', 'Companies', 'Positions', 'Ministries', 'Document Types'];
+
+  if (mobile) {
+    const menu = page.locator('#settings-section');
+    await menu.selectOption({ label: section });
+    assert.equal(await menu.getByRole('option', { name: section, exact: true }).count(), 1);
+    for (const name of names) {
+      assert.equal(await menu.getByRole('option', { name, exact: true }).count(), 0);
+    }
+  } else {
+    const trigger = page.getByRole('tab', { name: section, exact: true });
+    await trigger.click();
+    const outerMenu = page.getByRole('tablist').filter({ has: trigger });
+    assert.equal(await outerMenu.count(), 1);
+    for (const name of names) {
+      assert.equal(await outerMenu.getByRole('tab', { name, exact: true }).count(), 0);
+    }
+  }
+
+  const tabs = page.getByRole('tablist', { name: section, exact: true });
+  await tabs.waitFor();
+  assert.deepEqual(await tabs.getByRole('tab').allTextContents(), names);
+  assert.equal(await tabs.getByRole('tab', { selected: true }).textContent(), names[0]);
+  for (const name of names) {
+    await tabs.getByRole('tab', { name, exact: true }).click();
+    const panel = page.getByRole('tabpanel', { name, exact: true });
+    await panel.waitFor();
+    assert.equal((await panel.getByRole('textbox').count()) > 0, editable);
+    if (mobile) {
+      const box = await tabs.boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+    }
+  }
+}
+
 async function runEnabled(chromium, browser) {
   await mcpApi(async (f) => {
     copyTree(SPA_DIR, f.dir);
@@ -221,6 +259,7 @@ async function runEnabled(chromium, browser) {
       2,
       'A member must not see the links of another account.',
     );
+    await verifyReferenceLists(viewer.page, { language: 'en', editable: false });
     await viewer.context.close();
 
     // The page in Arabic reads from right to left and names the section.
@@ -232,6 +271,7 @@ async function runEnabled(chromium, browser) {
     await arabic.page.waitForFunction(() => document.documentElement.dir === 'rtl');
     await arabic.page.getByRole('tab', { name: 'اتصالات MCP' }).click();
     await arabic.page.getByText(`${f.base}${MCP}`, { exact: true }).waitFor();
+    await verifyReferenceLists(arabic.page, { language: 'ar', editable: true });
     await arabic.context.close();
 
     // The narrow layout keeps the address inside the screen.
@@ -245,6 +285,7 @@ async function runEnabled(chromium, browser) {
     await phoneAddress.waitFor();
     const box = await phoneAddress.boundingBox();
     assert.ok(box && box.x + box.width <= 391, `The address leaves the phone screen: ${JSON.stringify(box)}`);
+    await verifyReferenceLists(phone.page, { language: 'en', mobile: true, editable: true });
     await phone.context.close();
   }, {
     env: {

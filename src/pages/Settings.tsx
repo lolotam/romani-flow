@@ -14,7 +14,7 @@ import { api, endpoints } from '@/lib/api';
 import { Layout } from '@/components/Layout';
 import { useAuth } from '@/hooks/useAuth';
 import { canEdit, isOwner } from '@/lib/permissions';
-import { Mail, Moon, Building2, FileText, UserCog, Shield, Database, QrCode, FileScan, Plug } from 'lucide-react';
+import { Mail, Moon, List, Database, QrCode, FileScan, Plug } from 'lucide-react';
 
 import type { Company, DocumentType, Ministry, Position } from '@/components/settings/types';
 import EmailSettingsComponent from '@/components/settings/EmailSettings';
@@ -47,11 +47,8 @@ export default function Settings() {
       // sees its own links, an owner sees the workspace.
       { id: 'mcp', label: t('settings.tabs.mcp'), icon: Plug, visible: true },
     ] },
-    { label: t('settings.navigation.catalogs'), sections: [
-      { id: 'companies', label: t('settings.tabs.companies'), icon: Building2, visible: true },
-      { id: 'positions', label: t('settings.tabs.positions'), icon: UserCog, visible: true },
-      { id: 'documents', label: t('settings.tabs.documents'), icon: FileText, visible: true },
-      { id: 'ministries', label: t('settings.tabs.ministries'), icon: Shield, visible: true },
+    { label: null, sections: [
+      { id: 'catalogs', label: t('settings.navigation.catalogs'), icon: List, visible: true },
     ] },
     { label: t('settings.navigation.preferences'), sections: [
       { id: 'appearance', label: t('settings.tabs.appearance'), icon: Moon, visible: true },
@@ -266,18 +263,19 @@ export default function Settings() {
               <Label htmlFor="settings-section">{t('settings.navigation.section')}</Label>
               <select id="settings-section" value={selectedTab} onChange={event => setActiveTab(event.target.value)}
                 className="min-h-11 w-full min-w-0 rounded-md border border-input bg-card px-3 py-2 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                {groups.map(group => (
-                  <optgroup key={group.label} label={group.label}>
-                    {group.sections.map(section => <option key={section.id} value={section.id}>{section.label}</option>)}
-                  </optgroup>
-                ))}
+                {groups.map(group => {
+                  const options = group.sections.map(section => <option key={section.id} value={section.id}>{section.label}</option>);
+                  return group.label
+                    ? <optgroup key={group.label} label={group.label}>{options}</optgroup>
+                    : options;
+                })}
               </select>
             </div>
             <TabsList aria-label={t('settings.navigation.section')}
               className="hidden h-auto flex-col items-stretch gap-4 rounded-xl border border-border bg-card p-3 lg:flex">
               {groups.map(group => (
-                <div key={group.label} role="presentation" className="grid min-w-0 gap-2">
-                  <span aria-hidden="true" className="px-3 text-xs font-semibold text-muted-foreground">{group.label}</span>
+                <div key={group.sections[0].id} role="presentation" className="grid min-w-0 gap-2">
+                  {group.label && <span aria-hidden="true" className="px-3 text-xs font-semibold text-muted-foreground">{group.label}</span>}
                   {group.sections.map(({ id, label, icon: Icon }) => (
                     <TabsTrigger key={id} value={id}
                       className="min-h-11 w-full justify-start gap-2.5 whitespace-normal rounded-lg border border-transparent text-start hover:bg-muted data-[state=active]:border-primary/25 data-[state=active]:bg-primary/10 data-[state=active]:font-semibold data-[state=active]:text-foreground data-[state=active]:shadow-none">
@@ -304,20 +302,30 @@ export default function Settings() {
               <AppearanceSettings darkMode={theme === 'dark'} onToggleDarkMode={toggleDarkMode} />
             </TabsContent>
 
-            <TabsContent value="companies">
-              <CompaniesSettings canEdit={editable} companies={companies} newCompany={newCompany} onNewCompanyChange={setNewCompany} onAdd={addCompany} onEdit={setEditingCompany} onDelete={deleteCompany} />
-            </TabsContent>
-
-            <TabsContent value="positions">
-              <PositionsSettings canEdit={editable} positions={positions} newPosition={newPosition} onNewPositionChange={setNewPosition} onAdd={addPosition} onEdit={setEditingPosition} onDelete={deletePosition} />
-            </TabsContent>
-
-            <TabsContent value="documents">
-              <DocumentTypesSettings canEdit={editable} documentTypes={documentTypes} newDocType={newDocType} onNewDocTypeChange={setNewDocType} onAdd={addDocumentType} onEdit={setEditingDocType} onDelete={deleteDocumentType} />
-            </TabsContent>
-
-            <TabsContent value="ministries">
-              <MinistriesSettings canEdit={editable} ministries={ministries} newMinistry={newMinistry} onNewMinistryChange={setNewMinistry} onAdd={addMinistry} onEdit={setEditingMinistry} onDelete={deleteMinistry} />
+            <TabsContent value="catalogs">
+              <Tabs dir={isRTL ? 'rtl' : 'ltr'} defaultValue="companies" className="min-w-0 space-y-4">
+                <TabsList aria-label={t('settings.navigation.catalogs')}
+                  className="grid h-auto w-full grid-cols-2 gap-2 bg-card p-2 md:grid-cols-4">
+                  {(['companies', 'positions', 'ministries', 'documents'] as const).map(section => (
+                    <TabsTrigger key={section} value={section}
+                      className="min-h-11 whitespace-normal text-center data-[state=active]:bg-primary/10 data-[state=active]:font-semibold">
+                      {t(`settings.tabs.${section}`)}
+                    </TabsTrigger>
+                  ))}
+                </TabsList>
+                <TabsContent value="companies">
+                  <CompaniesSettings canEdit={editable} companies={companies} newCompany={newCompany} onNewCompanyChange={setNewCompany} onAdd={addCompany} onEdit={setEditingCompany} onDelete={deleteCompany} />
+                </TabsContent>
+                <TabsContent value="positions">
+                  <PositionsSettings canEdit={editable} positions={positions} newPosition={newPosition} onNewPositionChange={setNewPosition} onAdd={addPosition} onEdit={setEditingPosition} onDelete={deletePosition} />
+                </TabsContent>
+                <TabsContent value="ministries">
+                  <MinistriesSettings canEdit={editable} ministries={ministries} newMinistry={newMinistry} onNewMinistryChange={setNewMinistry} onAdd={addMinistry} onEdit={setEditingMinistry} onDelete={deleteMinistry} />
+                </TabsContent>
+                <TabsContent value="documents">
+                  <DocumentTypesSettings canEdit={editable} documentTypes={documentTypes} newDocType={newDocType} onNewDocTypeChange={setNewDocType} onAdd={addDocumentType} onEdit={setEditingDocType} onDelete={deleteDocumentType} />
+                </TabsContent>
+              </Tabs>
             </TabsContent>
 
             {owner && <TabsContent value="backup">
