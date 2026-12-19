@@ -24,6 +24,7 @@ export function ThemeToggle({ collapsed = false }: ThemeToggleProps) {
                     <Button
                         variant="ghost"
                         size={collapsed ? 'icon' : 'default'}
+                        aria-label={theme === 'dark' ? t('theme.light') : t('theme.dark')}
                         onClick={toggleTheme}
                         className={`${collapsed ? 'w-10 h-10' : 'w-full'
                             } transition-all duration-200 hover:bg-accent/50`}

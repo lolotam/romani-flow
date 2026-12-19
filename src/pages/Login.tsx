@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth } from '@/hooks/useAuth';
 import { useToast } from '@/hooks/use-toast';
-import { Eye, EyeOff, Shield, Stethoscope } from 'lucide-react';
+import { Eye, EyeOff } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { LanguageToggle } from '@/components/ui/LanguageToggle';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -73,7 +73,7 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
         if (result.success) {
           toast({
             title: t('login.success'),
-            description: "مرحباً بك في نظام Romani CureMed",
+            description: arabic ? "مرحباً بك في نظام R and W" : "Welcome to R and W",
           });
           navigate('/dashboard');
         } else {
@@ -120,17 +120,14 @@ export default function Login({ initialMode = 'login' }: LoginProps) {
               initial={false}
               animate={{ scale: 1 }}
               transition={{ delay: 0.2, type: "spring", stiffness: 200 }}
-              className="mx-auto w-16 h-16 bg-primary rounded-2xl flex items-center justify-center shadow-glow"
+              className="mx-auto w-16 h-16 rounded-2xl shadow-glow"
             >
-              <div className="flex items-center space-x-1">
-                <Shield className="w-6 h-6 text-primary-foreground" />
-                <Stethoscope className="w-6 h-6 text-primary-foreground" />
-              </div>
+              <img src="/rw.svg" alt="" width="64" height="64" />
             </motion.div>
 
             <div>
               <CardTitle className="text-2xl font-display text-gradient">
-                Romani CureMed
+                {t('header.title')}
               </CardTitle>
               <CardDescription className="text-muted-foreground mt-2">
                 {isRegister

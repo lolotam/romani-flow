@@ -1,5 +1,5 @@
 // Header/Layout
 export const header = {
-  title: 'Romani CureMed',
+  title: 'R and W',
   subtitle: 'نظام إدارة الوثائق'
 };
