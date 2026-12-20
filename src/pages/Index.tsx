@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CalendarCheck2, Files, Globe2, IdCard, Mouse } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useLanguage } from '@/contexts/LanguageContext';
@@ -12,6 +12,17 @@ export default function Index() {
   const { language, setLanguage, isRTL } = useLanguage();
   const copy = story[language];
   const track = useRef<HTMLElement>(null);
+  const cta = useRef<HTMLElement | null>(null);
+  const restoreCtaFocus = useRef(false);
+  // Keep focus across the button/link swap without taking it from other controls.
+  const setCta = useCallback((node: HTMLElement | null) => {
+    if (!node) {
+      restoreCtaFocus.current = cta.current === document.activeElement;
+    } else if (restoreCtaFocus.current) {
+      node.focus({ preventScroll: true });
+    }
+    cta.current = node;
+  }, []);
   const [step, setStep] = useState(0);
   const active = copy.steps[step];
   const last = copy.steps.length - 1;
@@ -68,9 +79,9 @@ export default function Index() {
               <p>{active.body}</p>
             </div>
             {step === last ? (
-              <Link className="rw-cta" to="/login">{copy.login}<Forward /></Link>
+              <Link ref={setCta} className="rw-cta" to="/login">{copy.login}<Forward /></Link>
             ) : (
-              <button className="rw-cta" onClick={() => go(step + 1)}>
+              <button ref={setCta} className="rw-cta" onClick={() => go(step + 1)}>
                 {step === 0 ? copy.explore : copy.steps[step + 1].nav}<ArrowDown />
               </button>
             )}
