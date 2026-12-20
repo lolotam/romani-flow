@@ -4,7 +4,6 @@ import {
   Users,
   FileText,
   Settings,
-  Building2,
   LogOut,
   ChevronLeft,
   ChevronRight,
@@ -52,9 +51,7 @@ export function AppSidebar() {
         <div className={`p-4 border-b border-[hsl(var(--sidebar-border))] ${collapsed ? "px-2" : "px-4"}`}>
           <div className="flex items-center justify-between">
             <div className={`flex items-center gap-3 ${collapsed ? "justify-center" : ""}`}>
-              <div className="p-2 bg-[hsl(var(--sidebar-primary))] rounded-lg">
-                <Building2 className="h-6 w-6 text-[hsl(var(--sidebar-primary-foreground))]" />
-              </div>
+              <img src="/rw.svg" alt={collapsed ? t('header.title') : ''} width="40" height="40" className="rounded-lg ring-1 ring-white/25" />
               {!collapsed && (
                 <div>
                   <h2 className="text-lg font-bold text-[hsl(var(--sidebar-foreground))]">{t('header.title')}</h2>

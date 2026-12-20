@@ -118,11 +118,11 @@ export default function Dashboard() {
       <div className="p-6 space-y-6">
         {/* Header */}
         <div className="text-center">
-          <h1 className="text-2xl font-display font-bold text-foreground">{t('header.title')}</h1>
+          <h1 className="flex items-center justify-center gap-3 mb-2 text-2xl font-display font-bold text-foreground" dir="ltr">
+            <img src="/rw.svg" alt="" width="40" height="40" />
+            {t('header.title')}
+          </h1>
           <p className="text-muted-foreground">{t('dashboard.subtitle')}</p>
-          <div className="mt-4 mb-6">
-            <img src="/curemed-logo.svg" alt="CureMed Logo" className="mx-auto h-10 w-auto opacity-80 hover:opacity-100 transition-opacity duration-300" />
-          </div>
         </div>
 
         {/* Welcome */}
