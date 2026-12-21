@@ -1,5 +1,7 @@
 # ROMANI Flow — Employee and Document Management
 
+**R and W** · [دليل التسليم والتشغيل بالعربي](docs/handoff-r-and-w.md)
+
 A bilingual (Arabic / English) web application for managing employees and their
 documents, with expiry reminders delivered by email and optional WhatsApp.
 
