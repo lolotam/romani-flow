@@ -7,6 +7,8 @@ import { employeeDocumentDraft, newDocumentDefaults, nextDocumentFileTitle } fro
 import { restoreFormDate } from '../src/lib/formDefaults.ts';
 import { draftValues } from '../src/lib/documentDraftSession.ts';
 import { isOwner } from '../src/lib/permissions.ts';
+import { format } from 'date-fns';
+import { createDocumentSchema } from '../src/components/documents/documentFormSchema.ts';
 
 // Exercise the real component callbacks at the hook boundary, without a browser.
 // Defaults are already pending when a newly created cross-device draft arrives.
@@ -58,7 +60,8 @@ function formCallbacks(kind = 'employee', status = 'saved', overrides = {}) {
     module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.React, esModuleInterop: true,
   } }).outputText;
   const exports = {};
-  vm.runInNewContext(compiled, { exports, require: name => modules[name] ?? {} });
+  // Pin this realm's Date so dates the component builds stay genuine instances for zod and date-fns.
+  vm.runInNewContext(compiled, { exports, Date, require: name => modules[name] ?? {} });
   const props = { isOpen: true, employeeId: 'synthetic-employee', onClose() {}, onSave() {},
     employees: [], documentTypes: [], companies: [], ministries: [], ...overrides };
   const root = exports[component](props);
@@ -109,5 +112,41 @@ for (const kind of ['employee', 'general']) for (const restored of [null, { titl
     if (state.defaults.pristine()) state.defaults.restore({ title: 'Previous submission', notes: 'Old notes' });
     assert.equal(state.form.title, restored ? restored.title : 'Previous submission');
     assert.equal(state.form.notes, restored ? restored.notes : 'Old notes');
+  });
+}
+
+// Handoff issue #17: legacy documents may carry expiry_date=null. The edit form
+// must open without an invalid date, keep the required-expiry save rule and
+// accept the document once a valid date is chosen.
+const editSchema = createDocumentSchema(key => key);
+const legacyEditFixtures = {
+  employee: { id: 'legacy-employee', title: 'Legacy employee permit', employee_id: 'emp-1', document_type_id: 'type-1' },
+  company: { id: 'legacy-company', title: 'Legacy company permit', company_id: 'comp-1', ministry_id: 'min-1', document_type_id: 'type-1' },
+};
+
+for (const [kind, editingDocument] of Object.entries(legacyEditFixtures)) {
+  test(`${kind} edit of a legacy document with null dates initializes without an invalid date`, () => {
+    const state = formCallbacks('general', 'saved', { editingDocument: { ...editingDocument, issue_date: null, expiry_date: null } });
+    assert.equal(state.form.title, editingDocument.title);
+    assert.equal(state.form.issue_date, undefined);
+    assert.equal(state.form.expiry_date, undefined);
+    const result = editSchema.safeParse(state.form);
+    assert.equal(result.success, false);
+    assert.deepEqual(result.error.issues.map(issue => issue.path[0]), ['expiry_date']);
+    assert.equal(result.error.issues[0].message, 'documents.form.validation.expiryDateRequired');
+  });
+
+  test(`${kind} edit of a legacy document accepts a valid chosen expiry and passes validation`, () => {
+    const state = formCallbacks('general', 'saved', { editingDocument: { ...editingDocument, issue_date: null, expiry_date: null } });
+    const chosen = { ...state.form, expiry_date: new Date(2030, 0, 1) };
+    assert.equal(format(chosen.expiry_date, 'yyyy-MM-dd'), '2030-01-01');
+    assert.equal(editSchema.safeParse(chosen).success, true);
+  });
+
+  test(`${kind} edit of a document with stored dates initializes valid dates that format and validate unchanged`, () => {
+    const state = formCallbacks('general', 'saved', { editingDocument: { ...editingDocument, issue_date: '2029-06-15', expiry_date: '2030-01-01' } });
+    assert.equal(state.form.issue_date.getFullYear(), 2029);
+    assert.equal(format(state.form.expiry_date, 'yyyy-MM-dd'), '2030-01-01');
+    assert.equal(editSchema.safeParse(state.form).success, true);
   });
 }

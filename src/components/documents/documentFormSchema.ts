@@ -66,8 +66,8 @@ export interface DocumentFormProps {
     ministry_id?: string;
     employee_id?: string;
     company_id?: string;
-    issue_date?: string;
-    expiry_date?: string;
+    issue_date?: string | null;
+    expiry_date?: string | null;
     notes?: string;
     file_path?: string;
     file_name?: string;
